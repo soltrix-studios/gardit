@@ -1,0 +1,112 @@
+{
+  "name": "gardit",
+  "version": "0.0.1",
+  "description": "In-process, zero-cloud Transaction & Spend Firewall for TypeScript AI agents across Stripe/fiat tools, MCP, Claude/OpenAI agent SDKs, mppx, and x402.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": [
+    "ai-agents",
+    "guardrails",
+    "spend-limit",
+    "mcp",
+    "x402",
+    "mppx",
+    "stripe",
+    "security",
+    "budget",
+    "idempotency"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/soltrix-studios/gardit.git",
+    "directory": "packages/gardit"
+  },
+  "bin": {
+    "gardit": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js"
+    },
+    "./redis": {
+      "types": "./dist/stores/redis.d.ts",
+      "import": "./dist/stores/redis.js"
+    },
+    "./postgres": {
+      "types": "./dist/stores/postgres.d.ts",
+      "import": "./dist/stores/postgres.js"
+    },
+    "./x402": {
+      "types": "./dist/adapters/x402.d.ts",
+      "import": "./dist/adapters/x402.js"
+    },
+    "./mppx": {
+      "types": "./dist/adapters/mppx.d.ts",
+      "import": "./dist/adapters/mppx.js"
+    },
+    "./claude": {
+      "types": "./dist/adapters/claude.d.ts",
+      "import": "./dist/adapters/claude.js"
+    },
+    "./openai": {
+      "types": "./dist/adapters/openai.d.ts",
+      "import": "./dist/adapters/openai.js"
+    },
+    "./mcp": {
+      "types": "./dist/adapters/mcp.d.ts",
+      "import": "./dist/adapters/mcp.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {},
+  "peerDependencies": {
+    "@anthropic-ai/claude-agent-sdk": ">=0.3.327",
+    "@modelcontextprotocol/server": ">=2.0.0",
+    "@openai/agents": ">=0.17.1",
+    "@x402/core": ">=2.0.0",
+    "@x402/fetch": ">=2.0.0",
+    "ioredis": ">=5.0.0",
+    "mppx": ">=0.20.0",
+    "pg": ">=8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/claude-agent-sdk": {
+      "optional": true
+    },
+    "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "@openai/agents": {
+      "optional": true
+    },
+    "@x402/core": {
+      "optional": true
+    },
+    "@x402/fetch": {
+      "optional": true
+    },
+    "ioredis": {
+      "optional": true
+    },
+    "mppx": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "gardit-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.10.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "vitest run",
+    "typecheck": "pnpm -r typecheck",
+    "bench": "node --experimental-strip-types benchmarks/concurrency-100.ts",
+    "prepare:public": "node scripts/prepare-public-release.mjs",
+    "pack:check": "pnpm --filter gardit pack --dry-run && pnpm --filter guardit pack --dry-run && pnpm --filter @gardit/server pack --dry-run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.0"
+  }
+}

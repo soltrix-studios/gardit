@@ -1,0 +1,31 @@
+{
+  "name": "guardit",
+  "version": "0.0.1",
+  "description": "Typo-safety redirect package for gardit — In-process, zero-cloud Transaction & Spend Firewall for TypeScript AI agents.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/soltrix-studios/gardit.git",
+    "directory": "packages/guardit"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "gardit": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "name": "@gardit/server",
+  "version": "0.0.1",
+  "description": "Self-hosted Control Plane HTTP API & Web Dashboard for gardit — atomic budgets, Emergency Kill Switch, Approval Queue, and hash-chained audit logs.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/soltrix-studios/gardit.git",
+    "directory": "packages/server"
+  },
+  "bin": {
+    "gardit-server": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "gardit": "workspace:*"
+  },
+  "peerDependencies": {
+    "ioredis": ">=5.0.0",
+    "pg": ">=8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "ioredis": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "start": "node ./dist/bin.js"
+  }
+}
