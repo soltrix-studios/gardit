@@ -1,6 +1,6 @@
 {
   "name": "guardit",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Typo-safety redirect package for gardit — In-process, zero-cloud Transaction & Spend Firewall for TypeScript AI agents.",
   "license": "MIT",
   "type": "module",
