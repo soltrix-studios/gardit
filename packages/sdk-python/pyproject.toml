@@ -20,7 +20,7 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/soltrix-studios/gardit"
+Homepage = "https://gardit.soltrixstudios.com"
 Repository = "https://github.com/soltrix-studios/gardit"
 Issues = "https://github.com/soltrix-studios/gardit/issues"
 

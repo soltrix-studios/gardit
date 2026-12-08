@@ -10,6 +10,7 @@
     "url": "git+https://github.com/soltrix-studios/gardit.git",
     "directory": "packages/server"
   },
+  "homepage": "https://gardit.soltrixstudios.com",
   "bin": {
     "gardit-server": "./dist/bin.js"
   },

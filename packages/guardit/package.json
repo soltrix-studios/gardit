@@ -10,6 +10,7 @@
     "url": "git+https://github.com/soltrix-studios/gardit.git",
     "directory": "packages/guardit"
   },
+  "homepage": "https://gardit.soltrixstudios.com",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

@@ -22,6 +22,7 @@
     "url": "git+https://github.com/soltrix-studios/gardit.git",
     "directory": "packages/gardit"
   },
+  "homepage": "https://gardit.soltrixstudios.com",
   "bin": {
     "gardit": "./dist/cli.js"
   },

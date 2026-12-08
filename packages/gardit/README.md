@@ -1,11 +1,14 @@
 # gardit
 
+[![npm](https://img.shields.io/npm/v/gardit?logo=npm)](https://www.npmjs.com/package/gardit)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
 **In-process, zero-cloud, no sidecar proxy: one atomic budget across Stripe/fiat tools, MCP servers, embedded agent SDKs, `mppx`, and `x402`.**
 
 `gardit` is a zero-dependency TypeScript Transaction & Spend Firewall for AI agents. It sits directly inside your backend process and enforces deterministic pre-execution guardrails before any money moves or irreversible action fires:
 
-- **Atomic Reserve → Execute → Settle / Release:** Concurrency-safe `MemoryStore`, `RedisStore` (single atomic Lua `EVAL`), and `PostgresStore` (sorted deadlock-free advisory locks) with mandatory lease TTLs so crashed workers never permanently leak capacity.
-- **Exact Micro-Unit Integer Math (`10^-6`):** `1 USD = 1_000_000n` (`bigint`). Stripe cents (`10^-2`) and USDC atomic units (`10^-6`) never collide or round to zero, while staying exact inside Redis Lua's 53-bit integer limit (`MAX_SAFE_REDIS_MICRO`, ~$9.0B).
+- **Atomic Reserve -> Execute -> Settle / Release:** Concurrency-safe `MemoryStore`, `RedisStore` (single atomic Lua `EVAL`), and `PostgresStore` (sorted deadlock-free advisory locks) with mandatory lease TTLs so crashed workers never permanently leak capacity.
+- **Exact Micro-Unit Integer Math (`10^-6`):** `1 USD = 1_000_000n` (`bigint`). Stripe cents (`10^-2`) and USDC atomic units (`10^-6`) never collide or round to zero, while staying exact inside Redis Lua's 53-bit integer limit (`MAX_SAFE_REDIS_MICRO`, approx. `$9.0B`).
 - **4-State Idempotency & Ambiguous Timeout Safety:** `IN_FLIGHT`, `COMMITTED`, `RELEASED`, and `AMBIGUOUS`. Network timeouts hold both the reservation and idempotency lock so blind retries cannot double-refund or double-pay.
 - **11 Deterministic Fact-Binding Checks:** Inspired by *SoK: Trust Boundaries Between Agent Commerce Protocols and Crypto Wallets* (`arXiv:2612.03456v1`), validating recipient allowlists, splits sum/integrity, currency/asset match, per-action ceilings, quote freshness, expiry, origin pinning, rail downgrade protection, and canonical SHA-256 intent hashes.
 - **Tamper-Evident Local Receipts:** Secret-redacted, hash-chained JSON receipts with optional local Ed25519 signing and `npx gardit verify-receipts`.
@@ -24,7 +27,23 @@ For crypto/wallet rails where private keys reside in-process, **`gardit` stops p
 npm install gardit
 ```
 
-Zero runtime dependencies. Works on Node.js ≥20 with optional peer integrations for `ioredis`, `pg`, `mppx`, `@x402/fetch`, `@anthropic-ai/claude-agent-sdk`, `@openai/agents`, and `@modelcontextprotocol/server`.
+Zero runtime dependencies. Works on Node.js >=20 with optional peer integrations for `ioredis`, `pg`, `mppx`, `@x402/fetch`, `@anthropic-ai/claude-agent-sdk`, `@openai/agents`, and `@modelcontextprotocol/server`.
+
+---
+
+## Subpath Exports
+
+| Import | Purpose |
+| --- | --- |
+| `gardit` | `createGardit`, `MemoryStore`, `usd`, `usdCents`, `amount`, `assetUnits`, errors, receipts |
+| `gardit/client` | `createGarditClient` remote client for `@gardit/server` |
+| `gardit/redis` | `RedisStore` (`ioredis` / Redis / Valkey) |
+| `gardit/postgres` | `PostgresStore` (`pg` / PostgreSQL) |
+| `gardit/x402` | `attachX402Guard` (`@x402/fetch`) |
+| `gardit/mppx` | `mppxAuthorize` (`mppx/client`) |
+| `gardit/claude` | `garditClaudeHook` (`@anthropic-ai/claude-agent-sdk`) |
+| `gardit/openai` | `garditOpenAiGuardrail` (`@openai/agents`) |
+| `gardit/mcp` | `guardMcpTool` & `wrapStripeTools` (`@modelcontextprotocol/server` & Stripe tools) |
 
 ---
 
@@ -116,7 +135,7 @@ const hooks = garditClaudeHook(firewall, {
 });
 
 for await (const msg of query({ prompt: "Refund INV-42", options: { hooks } })) {
-  // garditClaudeHook enforces `onFailure: "block"` and emits zero raw BigInt values
+  // garditClaudeHook enforces onFailure: "block" and emits zero raw BigInt values
 }
 ```
 
@@ -130,6 +149,12 @@ npx gardit verify-receipts ./receipts.jsonl --pubkey ./public.pem
 ```
 
 ---
+
+## Full Documentation
+
+- [Documentation Hub](https://github.com/soltrix-studios/gardit/blob/main/docs/README.md)
+- [Changelog](https://github.com/soltrix-studios/gardit/blob/main/CHANGELOG.md)
+- [Control Plane (`@gardit/server`) & Python SDK](https://github.com/soltrix-studios/gardit/blob/main/docs/control-plane.md)
 
 ## License
 

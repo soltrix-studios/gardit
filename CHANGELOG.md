@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Full documentation suite under [`docs/`](./docs/README.md) covering architecture, 11 fact-binding checks, Redis/Postgres stores, SDK adapters, and the Control Plane server & Python SDK.
+- Changelog tracking in [`CHANGELOG.md`](./CHANGELOG.md).
+- Automated multi-arch (`linux/amd64`, `linux/arm64`) GHCR Docker image publishing (`ghcr.io/soltrix-studios/gardit`) in `.github/workflows/publish.yml`.
+- PyPI OIDC Trusted Publishing workflow job for the Python SDK (`pip install gardit`).
+- Automated Soltrix Studios public repository metadata & history-preserving commit replay workflows.
+
+### Changed
+- Standardized documentation typography across READMEs, package descriptions, Control Plane UI title, and inline code comments.
+- Enabled `FROM --platform=$BUILDPLATFORM` native builder compilation in `docker/Dockerfile` and added the prebuilt `ghcr.io/soltrix-studios/gardit:latest` image reference in `docker/docker-compose.yml`.
+
+## [0.1.1] - 2026-12-08
+
+### Changed
+- Aligned `gardit`, `guardit`, `@gardit/server`, and `sdk-python` (`gardit`) package manifests, CLI help banner, and `/healthz` service metadata on version `0.1.1`.
+- Fixed CI workflow ordering to run `pnpm build` before `pnpm typecheck` on clean checkouts so workspace declaration files exist before cross-package typechecking.
+- Fixed `docker/Dockerfile` runtime optional dependency installation (`pg` and `ioredis`) under `/app/packages` to avoid npm `workspace:*` resolution errors.
+
+### Released
+- Published `gardit@0.1.1`, `guardit@0.1.1`, and `@gardit/server@0.1.1` to npm via OIDC Trusted Publishing with build provenance.
+- Published `gardit==0.1.1` to PyPI via OIDC Trusted Publishing.
+- Published multi-arch `ghcr.io/soltrix-studios/gardit:0.1.1` / `v0.1.1` / `latest` container images to GitHub Container Registry.
+
+## [0.1.0] - 2026-12-08
+
+### Added
+- **`gardit` core TypeScript engine (`packages/gardit`):** Zero-runtime-dependency firewall (`createGardit`, `createGarditClient`) with micro-unit (`10^-6` `bigint`) money arithmetic, mandatory reservation lease TTLs, 4-state idempotency (`IN_FLIGHT`, `COMMITTED`, `RELEASED`, `AMBIGUOUS`), pluggable `classifyError`, and hash-chained Ed25519 receipts (`gardit sim`, `gardit verify-receipts`).
+- **11 deterministic fact-binding checks:** Recipient allowlists, split integrity, currency matching, per-action ceilings, quote freshness, challenge expiry, mandatory idempotency keys, origin pinning, rail downgrade protection, and canonical SHA-256 `intentHash` binding.
+- **Storage backends:** `MemoryStore`, `RedisStore` (`gardit/redis` with zero dynamic Lua keys, `{gardit}` Cluster hash-tag prefix, and `<resId>:<amountMicro>` ZSET expiry reaping), and `PostgresStore` (`gardit/postgres` with normalized indexed ledger tables and deadlock-free sorted advisory locks).
+- **Framework & payment adapters:** Subpath exports for `gardit/x402`, `gardit/mppx`, `gardit/claude`, `gardit/openai`, and `gardit/mcp`.
+- **`guardit` package (`packages/guardit`):** Typo-safety redirect package re-exporting `gardit`.
+- **`@gardit/server` (`packages/server`):** Self-hosted Control Plane HTTP API and zero-CDN Web UI (Kill Switches, Approval Queue, Live Ledger & Audit, Policies & API Keys) with server-side `agentId` key binding, HMAC-SHA256 hashed API keys, and `HttpOnly` + CSRF UI sessions.
+- **Python SDK (`packages/sdk-python`):** Sync `GarditClient` and async `AsyncGarditClient` via `httpx`, rejecting raw `float`, preserving FastMCP/LangGraph signatures via `@functools.wraps`, and reporting network timeouts to `/v1/ambiguous`.
+- **Deployment & verification:** `docker/Dockerfile`, `docker/docker-compose.yml`, 100-concurrency spend cap benchmark (`benchmarks/concurrency-100.ts`), and 31 unit/integration tests across core, stores, adapters, and Control Plane server.
