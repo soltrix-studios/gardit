@@ -24,15 +24,16 @@ ENV NODE_ENV=production
 ENV PORT=8080
 
 COPY --from=builder /app/package.json /app/pnpm-workspace.yaml ./
-COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/gardit/package.json ./packages/gardit/
 COPY --from=builder /app/packages/gardit/dist ./packages/gardit/dist
 COPY --from=builder /app/packages/server/package.json ./packages/server/
 COPY --from=builder /app/packages/server/dist ./packages/server/dist
 COPY --from=builder /app/packages/server/node_modules ./packages/server/node_modules
 
-# Install optional pg & ioredis drivers in runtime image so PostgresStore / RedisStore work out of the box
-RUN npm install --no-save --prefix /app/packages/server pg ioredis
+# Install optional pg & ioredis drivers in /app/packages/node_modules (no workspace:* package.json)
+# so Node ESM resolves both pg and ioredis from packages/server and packages/gardit without devDependencies
+RUN npm install --prefix /app/packages --no-save --no-package-lock --omit=dev pg ioredis \
+ && (cd /app/packages/server && node -e "Promise.all([import('./dist/index.js'), import('gardit'), import('pg'), import('ioredis')]).then(() => console.log('RUNTIME_OK'))")
 
 USER node
 EXPOSE 8080
