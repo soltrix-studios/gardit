@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  publish:
+  publish-npm:
     if: github.repository == 'soltrix-studios/gardit'
     runs-on: ubuntu-latest
     steps:
@@ -25,6 +25,37 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm --filter gardit publish --no-git-checks --provenance --access public
-      - run: pnpm --filter guardit publish --no-git-checks --provenance --access public
-      - run: pnpm --filter @gardit/server publish --no-git-checks --provenance --access public
+      - name: Publish packages to npm via OIDC
+        run: |
+          set -euo pipefail
+          for spec in "gardit:packages/gardit" "guardit:packages/guardit" "@gardit/server:packages/server"; do
+            pkg="${spec%%:*}"
+            dir="${spec#*:}"
+            ver=$(node -p "require('./${dir}/package.json').version")
+            PUBLISHED=$(npm view "${pkg}@${ver}" version 2>/dev/null || true)
+            if [[ "$PUBLISHED" == "$ver" ]]; then
+              echo "${pkg}@${ver} is already published on npm; skipping."
+            else
+              pnpm --filter "$pkg" publish --no-git-checks --provenance --access public
+            fi
+          done
+
+  publish-pypi:
+    if: github.repository == 'soltrix-studios/gardit'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build pytest pytest-asyncio && pip install -e "./packages/sdk-python"
+      - run: pytest packages/sdk-python/tests
+      - run: python -m build packages/sdk-python
+      - name: Publish gardit Python SDK to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: packages/sdk-python/dist/
+          skip-existing: true
