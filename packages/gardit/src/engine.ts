@@ -521,7 +521,7 @@ export function createGardit(config: GarditConfig): GarditEngine {
       }
     }
 
-    // Approval threshold check (non-blocking — ZERO budget reserved while PENDING!)
+    // Approval threshold check (non-blocking; ZERO budget reserved while PENDING!)
     if (config.approval && !intent.approvalId) {
       const above = validateMicroMoney(config.approval.above, "approval.above");
       if (above.currency === intent.amount.currency && intent.amount.microAmount > above.microAmount) {

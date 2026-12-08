@@ -1,6 +1,6 @@
 # gardit
 
-**In-process, zero-cloud, no sidecar proxy — one atomic budget across Stripe/fiat tools, MCP servers, embedded agent SDKs, `mppx`, and `x402`.**
+**In-process, zero-cloud, no sidecar proxy: one atomic budget across Stripe/fiat tools, MCP servers, embedded agent SDKs, `mppx`, and `x402`.**
 
 `gardit` is a zero-dependency TypeScript Transaction & Spend Firewall for AI agents. It sits directly inside your backend process and enforces deterministic pre-execution guardrails before any money moves or irreversible action fires:
 
@@ -14,7 +14,7 @@
 
 ## Trust Boundary (Read This First)
 
-For crypto/wallet rails where private keys reside in-process, **`gardit` stops prompt-injection exploits, runaway spend loops, duplicate retries, and `payTo`/split substitutions — it is NOT a substitute for MPC or enclave key custody** (such as Privy, Fireblocks, Turnkey, or AWS Bedrock AgentCore). Deploy `gardit` in front of your policy intent *before* passing requests to an isolated signer.
+For crypto/wallet rails where private keys reside in-process, **`gardit` stops prompt-injection exploits, runaway spend loops, duplicate retries, and `payTo`/split substitutions. It is NOT a substitute for MPC or enclave key custody** (such as Privy, Fireblocks, Turnkey, or AWS Bedrock AgentCore). Deploy `gardit` in front of your policy intent *before* passing requests to an isolated signer.
 
 ---
 
