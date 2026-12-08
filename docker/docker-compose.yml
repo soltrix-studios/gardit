@@ -27,6 +27,7 @@ services:
       retries: 10
 
   gardit-server:
+    image: ghcr.io/soltrix-studios/gardit:latest
     build:
       context: ..
       dockerfile: docker/Dockerfile
