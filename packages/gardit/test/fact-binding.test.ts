@@ -48,7 +48,7 @@ describe("11 deterministic fact-binding checks", () => {
     expect(() => validateAndBindIntent(baseIntent({ amount: usd("0") }))).toThrow(FactBindingError);
     expect(() =>
       validateAndBindIntent(baseIntent({ amount: usd("30.00") }), { perActionLimit: usd("25.00") }),
-    ).toThrow(FactBindingError);
+    ).toThrow(/30\.000000 USD exceeds perAction limit 25\.000000 USD/);
   });
 
   it("blocks disallowed currency (Check 2)", () => {

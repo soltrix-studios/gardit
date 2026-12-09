@@ -12,11 +12,14 @@ import {
   type MarkAmbiguousRequest,
   type ReconcileRequest,
   type ReleaseRequest,
+  type ReservationMetadata,
+  type ReservationRecord,
   type ReserveOutcome,
   type ReserveRequest,
   type SettleOutcome,
   type SettleRequest,
   type StoreAdapter,
+  type StoreHealthStatus,
   type WindowUnit,
 } from "./types.js";
 
@@ -37,7 +40,17 @@ export interface PgPool extends PgQueryable {
   connect(): Promise<PgPoolClient>;
 }
 
-const MIGRATE_SQL = `
+export interface PostgresMigration {
+  readonly version: number;
+  readonly name: string;
+  readonly sql: string;
+}
+
+export const POSTGRES_MIGRATIONS: readonly PostgresMigration[] = [
+  {
+    version: 1,
+    name: "001_initial_ledger",
+    sql: `
 CREATE TABLE IF NOT EXISTS gardit_reservations (
   id TEXT PRIMARY KEY,
   intent_hash TEXT NOT NULL,
@@ -104,7 +117,41 @@ CREATE TABLE IF NOT EXISTS gardit_approvals (
 
 CREATE INDEX IF NOT EXISTS idx_gardit_approvals_status
   ON gardit_approvals (status, created_at DESC);
-`;
+`,
+  },
+  {
+    version: 2,
+    name: "002_reservation_metadata_and_control_plane",
+    sql: `
+ALTER TABLE gardit_reservations ADD COLUMN IF NOT EXISTS agent_id TEXT;
+ALTER TABLE gardit_reservations ADD COLUMN IF NOT EXISTS metadata JSONB;
+
+CREATE TABLE IF NOT EXISTS gardit_api_keys (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL,
+  label TEXT NOT NULL,
+  agent_id TEXT,
+  key_hash TEXT NOT NULL UNIQUE,
+  prefix TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  revoked_at_ms BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS gardit_policies (
+  id TEXT PRIMARY KEY,
+  limits JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS gardit_receipts (
+  seq BIGSERIAL PRIMARY KEY,
+  receipt_id TEXT NOT NULL UNIQUE,
+  receipt JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`,
+  },
+];
 
 export class PostgresStore implements StoreAdapter {
   private readonly pool: PgPool;
@@ -113,8 +160,65 @@ export class PostgresStore implements StoreAdapter {
     this.pool = pool;
   }
 
-  async migrate(): Promise<void> {
-    await this.pool.query(MIGRATE_SQL);
+  /**
+   * Apply append-only versioned Postgres schema migrations under an advisory session lock
+   * so multi-replica startups never race. Returns the highest applied schema version.
+   */
+  async migrate(): Promise<number> {
+    const client = await this.pool.connect();
+    try {
+      await client.query(`SELECT pg_advisory_lock(hashtext('gardit_schema_migrations'))`);
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS gardit_schema_migrations (
+          version INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      const appliedRes = await client.query<{ version: number }>(
+        `SELECT version FROM gardit_schema_migrations ORDER BY version ASC`,
+      );
+      const applied = new Set(appliedRes.rows.map((r) => Number(r.version)));
+
+      let latest = 0;
+      for (const migration of POSTGRES_MIGRATIONS) {
+        if (applied.has(migration.version)) {
+          latest = Math.max(latest, migration.version);
+          continue;
+        }
+        await client.query("BEGIN");
+        try {
+          await client.query(migration.sql);
+          await client.query(
+            `INSERT INTO gardit_schema_migrations (version, name) VALUES ($1, $2) ON CONFLICT (version) DO NOTHING`,
+            [migration.version, migration.name],
+          );
+          await client.query("COMMIT");
+          latest = Math.max(latest, migration.version);
+        } catch (err) {
+          try {
+            await client.query("ROLLBACK");
+          } catch {
+            // ignore rollback error
+          }
+          throw err;
+        }
+      }
+      return latest;
+    } catch (err) {
+      if (err instanceof StoreUnavailableError || err instanceof GarditError) throw err;
+      throw new StoreUnavailableError(
+        `PostgresStore.migrate failed (fail-closed): ${err instanceof Error ? err.message : String(err)}`,
+        err,
+      );
+    } finally {
+      try {
+        await client.query(`SELECT pg_advisory_unlock(hashtext('gardit_schema_migrations'))`);
+      } catch {
+        // ignore unlock failure if connection dropped
+      }
+      client.release();
+    }
   }
 
   private async withTx<T>(fn: (client: PgQueryable) => Promise<T>): Promise<T> {
@@ -333,16 +437,21 @@ export class PostgresStore implements StoreAdapter {
         );
       }
 
+      const agentId = req.requestingAgentId ?? req.metadata?.agentId ?? null;
+      const sanitizedMeta = req.metadata ? JSON.stringify(redactValue(req.metadata)) : null;
+
       await tx.query(
         `INSERT INTO gardit_reservations
-         (id, intent_hash, currency, amount_micro, status, idempotency_key, expires_at, created_at)
-         VALUES ($1, $2, $3, $4, 'RESERVED', $5, $6, $7)`,
+         (id, intent_hash, currency, amount_micro, status, idempotency_key, agent_id, metadata, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, 'RESERVED', $5, $6, $7::jsonb, $8, $9)`,
         [
           req.reservationId,
           req.intentHash,
           req.currency,
           req.amountMicro.toString(10),
           req.idempotencyKey ?? null,
+          agentId,
+          sanitizedMeta,
           leaseExpiresIso,
           nowIso,
         ],
@@ -489,6 +598,75 @@ export class PostgresStore implements StoreAdapter {
         );
       }
     });
+  }
+
+  async getReservation(reservationId: string, nowMs = Date.now()): Promise<ReservationRecord | undefined> {
+    try {
+      const res = await this.pool.query<{
+        id: string;
+        intent_hash: string;
+        currency: string;
+        amount_micro: string;
+        actual_micro: string;
+        status: string;
+        idempotency_key: string | null;
+        agent_id: string | null;
+        metadata: ReservationMetadata | null;
+        expires_at: string;
+      }>(
+        `SELECT id, intent_hash, currency, amount_micro::TEXT, actual_micro::TEXT, status,
+                idempotency_key, agent_id, metadata, expires_at::TEXT
+         FROM gardit_reservations
+         WHERE id = $1`,
+        [reservationId],
+      );
+      const row = res.rows[0];
+      if (!row) return undefined;
+      const expiresAtMs = new Date(row.expires_at).getTime();
+      let status = row.status as ReservationRecord["status"];
+      if (status === "RESERVED" && expiresAtMs <= nowMs) {
+        status = "RELEASED";
+      }
+      return {
+        reservationId: row.id,
+        status,
+        amountMicro: BigInt(row.amount_micro),
+        actualMicro: BigInt(row.actual_micro ?? "0"),
+        currency: row.currency,
+        intentHash: row.intent_hash,
+        idempotencyKey: row.idempotency_key ?? undefined,
+        agentId: row.agent_id ?? row.metadata?.agentId ?? undefined,
+        expiresAtMs,
+        metadata: row.metadata ?? undefined,
+      };
+    } catch (err) {
+      throw new StoreUnavailableError(
+        `PostgresStore.getReservation failed: ${err instanceof Error ? err.message : String(err)}`,
+        err,
+      );
+    }
+  }
+
+  async healthCheck(): Promise<StoreHealthStatus> {
+    try {
+      await this.pool.query(`SELECT 1`);
+      let schemaVersion: number | undefined;
+      try {
+        const res = await this.pool.query<{ v: string | number | null }>(
+          `SELECT COALESCE(MAX(version), 0) AS v FROM gardit_schema_migrations`,
+        );
+        schemaVersion = Number(res.rows[0]?.v ?? 0);
+      } catch {
+        schemaVersion = 0;
+      }
+      return { ok: true, store: "postgres", schemaVersion };
+    } catch (err) {
+      return {
+        ok: false,
+        store: "postgres",
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 
   async reconcile(req: ReconcileRequest): Promise<void> {

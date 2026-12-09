@@ -62,6 +62,35 @@ export interface DecideApprovalRequest {
   readonly nowMs?: number;
 }
 
+export interface ReservationMetadata {
+  readonly action: string;
+  readonly rail: string;
+  readonly agentId?: string;
+  readonly recipient?: string;
+  readonly dimensions: Record<string, string>;
+  readonly facts?: Record<string, unknown>;
+}
+
+export interface ReservationRecord {
+  readonly reservationId: string;
+  readonly status: "RESERVED" | "SETTLED" | "RELEASED" | "AMBIGUOUS";
+  readonly amountMicro: bigint;
+  readonly actualMicro: bigint;
+  readonly currency: string;
+  readonly intentHash: string;
+  readonly idempotencyKey?: string;
+  readonly agentId?: string;
+  readonly expiresAtMs: number;
+  readonly metadata?: ReservationMetadata;
+}
+
+export interface StoreHealthStatus {
+  readonly ok: boolean;
+  readonly store: string;
+  readonly schemaVersion?: number;
+  readonly detail?: string;
+}
+
 export interface ReserveRequest {
   readonly reservationId: string;
   readonly amountMicro: bigint;
@@ -74,6 +103,7 @@ export interface ReserveRequest {
   readonly killSwitchScopes?: readonly string[];
   readonly approvalId?: string;
   readonly requestingAgentId?: string;
+  readonly metadata?: ReservationMetadata;
   readonly nowMs?: number;
 }
 
@@ -155,6 +185,8 @@ export interface StoreAdapter {
   release(req: ReleaseRequest): Promise<void>;
   markAmbiguous(req: MarkAmbiguousRequest): Promise<void>;
   reconcile?(req: ReconcileRequest): Promise<void>;
+  getReservation?(reservationId: string, nowMs?: number): Promise<ReservationRecord | undefined>;
+  healthCheck?(): Promise<StoreHealthStatus>;
   getUsage?(bucketKey: string, window?: WindowUnit, nowMs?: number): Promise<BucketUsage>;
   checkIdempotency?(idempotencyKey: string, intentHash: string, nowMs?: number): Promise<ReserveOutcome | null>;
 

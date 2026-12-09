@@ -4,7 +4,7 @@
 [![npm](https://img.shields.io/npm/v/gardit?logo=npm)](https://www.npmjs.com/package/gardit)
 [![PyPI](https://img.shields.io/pypi/v/gardit?logo=pypi)](https://pypi.org/project/gardit/)
 [![Docker](https://img.shields.io/badge/ghcr.io-soltrix--studios%2Fgardit-blue?logo=docker)](https://github.com/soltrix-studios/gardit/pkgs/container/gardit)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
 **Self-hosted Transaction & Spend Firewall for AI agents across Stripe/fiat tools, MCP servers, Claude/OpenAI SDKs, `mppx`, and `x402`.**
 
@@ -195,8 +195,10 @@ npx gardit verify-receipts ./receipts.jsonl --pubkey ./public.pem
 
 ---
 
-## Documentation & Changelog
+## Documentation & Examples
 
+- [60-Second Stripe Refund Agent Starter (`examples/stripe-refund-agent-ts`)](./examples/stripe-refund-agent-ts/README.md)
+- [LangGraph 1.2.x + FastMCP Python Starter (`examples/langgraph-approval-py`)](./examples/langgraph-approval-py/README.md)
 - [Documentation Hub](./docs/README.md)
 - [Architecture & Guarantees](./docs/architecture.md)
 - [Security & Fact-Binding (11 Checks)](./docs/security-and-fact-binding.md)
@@ -210,4 +212,4 @@ npx gardit verify-receipts ./receipts.jsonl --pubkey ./public.pem
 
 ## License
 
-MIT
+Apache-2.0

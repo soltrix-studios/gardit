@@ -1,6 +1,7 @@
 import { FactBindingError } from "./errors.js";
 import {
   assertSafeMicroAmount,
+  formatMicroMoney,
   normalizeCurrency,
   validateMicroMoney,
   type CurrencyCode,
@@ -185,7 +186,7 @@ export function validateAndBindIntent(
     if (validatedAmount.microAmount > limit.microAmount) {
       throw new FactBindingError(
         "CHECK_03_PER_ACTION_CEILING",
-        `Amount ${validatedAmount.microAmount.toString(10)} exceeds perAction limit ${limit.microAmount.toString(10)} ${limit.currency}`,
+        `Amount ${formatMicroMoney(validatedAmount)} ${validatedAmount.currency} exceeds perAction limit ${formatMicroMoney(limit)} ${limit.currency}`,
       );
     }
   }

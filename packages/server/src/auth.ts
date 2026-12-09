@@ -82,7 +82,7 @@ export class AuthManager {
     role: KeyRole;
     label: string;
     agentId?: string;
-  }): { rawKey: string; record: Omit<ApiKeyRecord, "keyHash"> } {
+  }): { rawKey: string; record: Omit<ApiKeyRecord, "keyHash">; fullRecord: ApiKeyRecord } {
     if (params.role === "agent" && (!params.agentId || !params.agentId.trim())) {
       throw new AuthError(
         "AUTH_AGENT_MISMATCH",
@@ -111,12 +111,23 @@ export class AuthManager {
 
     const { keyHash: _omit, ...safeRecord } = full;
     void _omit;
-    return { rawKey, record: safeRecord };
+    return { rawKey, record: safeRecord, fullRecord: full };
+  }
+
+  /** Hydrate a persisted API key record (e.g., from Postgres or Redis on startup). */
+  loadPersistedKey(record: ApiKeyRecord): void {
+    const existingId = this.hashToId.get(record.keyHash);
+    if (existingId && existingId !== record.id) {
+      this.keys.delete(existingId);
+    }
+    this.keys.set(record.id, record);
+    this.hashToId.set(record.keyHash, record.id);
   }
 
   /** Register a pre-known raw key (useful for bootstrap/test config). */
   registerKnownKey(rawKey: string, params: { role: KeyRole; label: string; agentId?: string }): void {
     const keyHash = hmacHex(this.keyPepper, rawKey);
+    if (this.hashToId.has(keyHash)) return;
     const id = `key_${randomBytes(8).toString("hex")}`;
     const full: ApiKeyRecord = {
       id,
@@ -131,11 +142,11 @@ export class AuthManager {
     this.hashToId.set(keyHash, id);
   }
 
-  revokeKey(id: string): boolean {
+  revokeKey(id: string, revokedAtMs = Date.now()): number | null {
     const rec = this.keys.get(id);
-    if (!rec || rec.revokedAtMs !== undefined) return false;
-    this.keys.set(id, { ...rec, revokedAtMs: Date.now() });
-    return true;
+    if (!rec || rec.revokedAtMs !== undefined) return null;
+    this.keys.set(id, { ...rec, revokedAtMs });
+    return revokedAtMs;
   }
 
   listKeys(): Array<Omit<ApiKeyRecord, "keyHash">> {

@@ -1,6 +1,5 @@
 packages:
   - "packages/*"
-  - "examples/*"
 autoInstallPeers: false
 allowBuilds:
   esbuild: true

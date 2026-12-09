@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Added
+- **Standalone 60-second Starters (`examples/`):**
+  - `examples/stripe-refund-agent-ts`: Standalone TypeScript Stripe Test Mode refund agent with `MOCK_STRIPE=true` zero-key fallback, declarative `GARDIT_DEFAULT_*` Docker Compose policy, and 3-step Run & Break walkthrough.
+  - `examples/langgraph-approval-py`: Standalone Python LangGraph 1.2.x `interrupt()` + `Command(resume=...)` and FastMCP starter with local HMAC-SHA256 webhook signature listener.
+- **Stateless Multi-Replica Finalization:** Added `settleById`, `releaseById`, `markAmbiguousById`, and `getReservation()` across `MemoryStore`, `RedisStore` (`{gardit}:res_meta:*`), and `PostgresStore` with strict fail-closed cross-agent ownership checks (`403 AUTH_AGENT_MISMATCH`).
+- **Versioned Postgres Migrations & Control Plane Persistence:** Advisory-locked `POSTGRES_MIGRATIONS` (`001_initial_ledger`, `002_reservation_metadata_and_control_plane`) plus `PostgresControlPlaneStateStore` and `RedisControlPlaneStateStore` for persistent API keys, policies, and hash-chained receipts across restarts.
+- **Observability & Readiness:** Added `GET /readyz` (`200` / `503 STORE_UNAVAILABLE`) and auth-gated Prometheus `GET /metrics` (`GARDIT_METRICS_TOKEN` or Admin auth).
+- **Non-Blocking Signed Outbound Webhooks:** Added `WebhookDispatcher` (`approval.created`, `approval.decided`, `kill_switch.triggered`, `receipt.ambiguous`) with `t=...,v1=...` HMAC-SHA256 signatures, `redactValue()` payload scrubbing, bounded queue + exponential backoff retries, SSRF metadata-IP/redirect protection, and `GARDIT_WEBHOOK_*` config.
+- **Live Dockerized Chaos & E2E CI:** Added `tests/integration/redis-postgres-chaos.test.ts` (`integration-chaos` job against `postgres:16-alpine` & `redis:7-alpine`), PR example verification jobs (`example-stripe-ts`, `example-langgraph-py`), and post-release `smoke-examples` verification against published npm/PyPI/GHCR artifacts.
+
+### Changed
+- Relicensed the repository, all packages (`gardit`, `guardit`, `@gardit/server`, Python `gardit`), Docker image metadata, and starter examples from MIT to Apache-2.0.
+- Improved `CHECK_03_PER_ACTION_CEILING` error messages to print formatted amounts with currency codes (e.g., `250.000000 USD`) instead of raw micro-integers.
+- Decoupled `examples/*` from `pnpm-workspace.yaml` so `npx degit` users install directly from public registries.
+
 ## [0.1.2] - 2026-12-09
 
 ### Added

@@ -4,6 +4,7 @@ import {
   ApprovalExpiredError,
   ApprovalRejectedError,
   ApprovalRequiredError,
+  AuthError,
   BudgetExceededError,
   FactBindingError,
   GarditConflictError,
@@ -35,7 +36,10 @@ import type {
   DimensionKey,
   KillSwitchRecord,
   ReconcileRequest,
+  ReservationMetadata,
+  ReservationRecord,
   StoreAdapter,
+  StoreHealthStatus,
   WindowUnit,
 } from "./stores/types.js";
 
@@ -76,10 +80,16 @@ export interface GarditConfig {
   readonly approval?: ApprovalConfig;
   readonly receipts?: {
     readonly signingKeyPem?: string;
+    readonly initialReceipts?: readonly GarditReceipt[];
   };
   readonly classifyError?: (err: unknown) => ErrorClassification;
   readonly onDecision?: (receipt: GarditReceipt) => void | Promise<void>;
   readonly now?: () => number;
+}
+
+export interface FinalizeReservationOptions {
+  readonly callerAgentId?: string;
+  readonly isAdmin?: boolean;
 }
 
 export interface AuthorizationHandle {
@@ -127,6 +137,24 @@ export interface GarditEngine extends GarditFirewall {
     reason?: string;
     facts?: Record<string, unknown>;
   }): Promise<GarditReceipt>;
+  settleById(
+    reservationId: string,
+    actual?: MicroMoney,
+    externalRef?: string,
+    opts?: FinalizeReservationOptions,
+  ): Promise<GarditReceipt>;
+  releaseById(
+    reservationId: string,
+    reason?: string,
+    opts?: FinalizeReservationOptions,
+  ): Promise<GarditReceipt>;
+  markAmbiguousById(
+    reservationId: string,
+    reason?: string,
+    opts?: FinalizeReservationOptions,
+  ): Promise<GarditReceipt>;
+  healthCheck(): Promise<StoreHealthStatus>;
+  hydrateReceipts(receipts: readonly GarditReceipt[]): void;
   updateLimits(nextLimits: GarditConfig["limits"]): void;
   getLimits(): GarditConfig["limits"];
 }
@@ -209,8 +237,10 @@ export function createGardit(config: GarditConfig): GarditEngine {
   const nowFn = config.now ?? (() => Date.now());
   const signingKeyPem = config.receipts?.signingKeyPem;
 
-  let prevHash = GENESIS_PREV_HASH;
-  const receiptLog: GarditReceipt[] = [];
+  const seedReceipts = config.receipts?.initialReceipts ?? [];
+  const receiptLog: GarditReceipt[] = [...seedReceipts];
+  let prevHash =
+    seedReceipts.length > 0 ? seedReceipts[seedReceipts.length - 1]!.hash : GENESIS_PREV_HASH;
 
   async function emitReceipt(params: {
     receiptId?: string;
@@ -249,6 +279,132 @@ export function createGardit(config: GarditConfig): GarditEngine {
     prevHash = receipt.hash;
     receiptLog.push(receipt);
 
+    if (config.onDecision) {
+      await config.onDecision(receipt);
+    }
+    return receipt;
+  }
+
+  async function finalizeSettle(params: {
+    reservationId: string;
+    reservedAmount: MicroMoney;
+    intent: NormalizedActionIntent;
+    intentHash: string;
+    buckets: readonly BucketConstraint[];
+    actual?: MicroMoney;
+    externalRef?: string;
+  }): Promise<GarditReceipt> {
+    const settledMoney = params.actual
+      ? validateMicroMoney(params.actual, "actualAmount")
+      : params.reservedAmount;
+    if (settledMoney.currency !== params.reservedAmount.currency) {
+      throw new FactBindingError(
+        "CHECK_02_CURRENCY_ALLOWLIST",
+        `Settlement currency ${settledMoney.currency} differs from reserved ${params.reservedAmount.currency}.`,
+      );
+    }
+    assertSafeMicroAmount(settledMoney.microAmount, "settledAmount");
+
+    const receiptId = `rcpt_${randomUUID()}`;
+    const provisionalReceipt = buildSignedReceipt({
+      receiptId,
+      timestampMs: nowFn(),
+      action: params.intent.action,
+      rail: params.intent.rail,
+      decision: "COMMITTED",
+      idempotencyState: "COMMITTED",
+      idempotencyKey: params.intent.idempotencyKey,
+      intentHash: params.intentHash,
+      recipient: params.intent.recipient,
+      reserved: params.reservedAmount,
+      settled: settledMoney,
+      dimensions: params.intent.dimensions,
+      externalRef: params.externalRef,
+      facts: params.intent.facts,
+      prevHash,
+      signingKeyPem,
+    });
+
+    const settleOutcome = await store.settle({
+      reservationId: params.reservationId,
+      actualAmountMicro: settledMoney.microAmount,
+      receipt: provisionalReceipt,
+      buckets: params.buckets,
+      nowMs: nowFn(),
+    });
+
+    if (settleOutcome.lateSettlement) {
+      return emitReceipt({
+        receiptId,
+        intent: params.intent,
+        intentHash: params.intentHash,
+        decision: "COMMITTED",
+        idempotencyState: "COMMITTED",
+        reserved: params.reservedAmount,
+        settled: settledMoney,
+        externalRef: params.externalRef,
+        lateSettlement: true,
+      });
+    }
+
+    prevHash = provisionalReceipt.hash;
+    receiptLog.push(provisionalReceipt);
+    if (config.onDecision) {
+      await config.onDecision(provisionalReceipt);
+    }
+    return provisionalReceipt;
+  }
+
+  async function finalizeRelease(params: {
+    reservationId: string;
+    reservedAmount: MicroMoney;
+    intent: NormalizedActionIntent;
+    intentHash: string;
+    reason?: string;
+  }): Promise<GarditReceipt> {
+    const zero: MicroMoney = { microAmount: 0n, currency: params.reservedAmount.currency };
+    await store.release({ reservationId: params.reservationId, reason: params.reason, nowMs: nowFn() });
+    return emitReceipt({
+      intent: params.intent,
+      intentHash: params.intentHash,
+      decision: "RELEASED",
+      idempotencyState: "RELEASED",
+      reserved: params.reservedAmount,
+      settled: zero,
+      reason: params.reason,
+    });
+  }
+
+  async function finalizeAmbiguous(params: {
+    reservationId: string;
+    reservedAmount: MicroMoney;
+    intent: NormalizedActionIntent;
+    intentHash: string;
+    reason?: string;
+  }): Promise<GarditReceipt> {
+    const zero: MicroMoney = { microAmount: 0n, currency: params.reservedAmount.currency };
+    const receiptId = `rcpt_${randomUUID()}`;
+    const receipt = buildSignedReceipt({
+      receiptId,
+      timestampMs: nowFn(),
+      action: params.intent.action,
+      rail: params.intent.rail,
+      decision: "AMBIGUOUS",
+      idempotencyState: "AMBIGUOUS",
+      idempotencyKey: params.intent.idempotencyKey,
+      intentHash: params.intentHash,
+      recipient: params.intent.recipient,
+      reserved: params.reservedAmount,
+      settled: zero,
+      dimensions: params.intent.dimensions,
+      reason: params.reason,
+      facts: params.intent.facts,
+      prevHash,
+      signingKeyPem,
+    });
+    await store.markAmbiguous({ reservationId: params.reservationId, receipt, nowMs: nowFn() });
+    prevHash = receipt.hash;
+    receiptLog.push(receipt);
     if (config.onDecision) {
       await config.onDecision(receipt);
     }
@@ -602,6 +758,15 @@ export function createGardit(config: GarditConfig): GarditEngine {
       }
     }
 
+    const metadata: ReservationMetadata = {
+      action: intent.action,
+      rail: intent.rail,
+      ...(intent.dimensions.agent ? { agentId: intent.dimensions.agent } : {}),
+      ...(intent.recipient ? { recipient: intent.recipient } : {}),
+      dimensions: { ...intent.dimensions },
+      ...(intent.facts ? { facts: intent.facts } : {}),
+    };
+
     const reservationId = `res_${randomUUID()}`;
     let outcome;
     try {
@@ -617,6 +782,7 @@ export function createGardit(config: GarditConfig): GarditEngine {
         killSwitchScopes,
         approvalId: intent.approvalId,
         requestingAgentId: intent.dimensions.agent,
+        metadata,
         nowMs,
       });
     } catch (err) {
@@ -645,63 +811,15 @@ export function createGardit(config: GarditConfig): GarditEngine {
           );
         }
         finalized = true;
-        const settledMoney = actual ? validateMicroMoney(actual, "actualAmount") : intent.amount;
-        if (settledMoney.currency !== intent.amount.currency) {
-          throw new FactBindingError(
-            "CHECK_02_CURRENCY_ALLOWLIST",
-            `Settlement currency ${settledMoney.currency} differs from reserved ${intent.amount.currency}.`,
-          );
-        }
-        assertSafeMicroAmount(settledMoney.microAmount, "settledAmount");
-
-        const receiptId = `rcpt_${randomUUID()}`;
-        const provisionalReceipt = buildSignedReceipt({
-          receiptId,
-          timestampMs: nowFn(),
-          action: intent.action,
-          rail: intent.rail,
-          decision: "COMMITTED",
-          idempotencyState: "COMMITTED",
-          idempotencyKey: intent.idempotencyKey,
-          intentHash,
-          recipient: intent.recipient,
-          reserved: intent.amount,
-          settled: settledMoney,
-          dimensions: intent.dimensions,
-          externalRef,
-          facts: intent.facts,
-          prevHash,
-          signingKeyPem,
-        });
-
-        const settleOutcome = await store.settle({
+        return finalizeSettle({
           reservationId,
-          actualAmountMicro: settledMoney.microAmount,
-          receipt: provisionalReceipt,
+          reservedAmount: intent.amount,
+          intent,
+          intentHash,
           buckets,
-          nowMs: nowFn(),
+          actual,
+          externalRef,
         });
-
-        if (settleOutcome.lateSettlement) {
-          return emitReceipt({
-            receiptId,
-            intent,
-            intentHash,
-            decision: "COMMITTED",
-            idempotencyState: "COMMITTED",
-            reserved: intent.amount,
-            settled: settledMoney,
-            externalRef,
-            lateSettlement: true,
-          });
-        }
-
-        prevHash = provisionalReceipt.hash;
-        receiptLog.push(provisionalReceipt);
-        if (config.onDecision) {
-          await config.onDecision(provisionalReceipt);
-        }
-        return provisionalReceipt;
       },
 
       async release(reason?: string): Promise<GarditReceipt> {
@@ -712,14 +830,11 @@ export function createGardit(config: GarditConfig): GarditEngine {
           );
         }
         finalized = true;
-        await store.release({ reservationId, reason, nowMs: nowFn() });
-        return emitReceipt({
+        return finalizeRelease({
+          reservationId,
+          reservedAmount: intent.amount,
           intent,
           intentHash,
-          decision: "RELEASED",
-          idempotencyState: "RELEASED",
-          reserved: intent.amount,
-          settled: zero,
           reason,
         });
       },
@@ -732,34 +847,63 @@ export function createGardit(config: GarditConfig): GarditEngine {
           );
         }
         finalized = true;
-        const receiptId = `rcpt_${randomUUID()}`;
-        const receipt = buildSignedReceipt({
-          receiptId,
-          timestampMs: nowFn(),
-          action: intent.action,
-          rail: intent.rail,
-          decision: "AMBIGUOUS",
-          idempotencyState: "AMBIGUOUS",
-          idempotencyKey: intent.idempotencyKey,
+        return finalizeAmbiguous({
+          reservationId,
+          reservedAmount: intent.amount,
+          intent,
           intentHash,
-          recipient: intent.recipient,
-          reserved: intent.amount,
-          settled: zero,
-          dimensions: intent.dimensions,
           reason,
-          facts: intent.facts,
-          prevHash,
-          signingKeyPem,
         });
-        await store.markAmbiguous({ reservationId, receipt, nowMs: nowFn() });
-        prevHash = receipt.hash;
-        receiptLog.push(receipt);
-        if (config.onDecision) {
-          await config.onDecision(receipt);
-        }
-        return receipt;
       },
     };
+  }
+
+  async function loadOwnedReservation(
+    reservationId: string,
+    opts?: FinalizeReservationOptions,
+  ): Promise<{
+    record: ReservationRecord;
+    intent: NormalizedActionIntent;
+    reservedAmount: MicroMoney;
+    buckets: readonly BucketConstraint[];
+  }> {
+    if (!store.getReservation) {
+      throw new StoreUnavailableError("Configured store does not implement getReservation()");
+    }
+    const record = await store.getReservation(reservationId, nowFn());
+    if (!record) {
+      throw new GarditError("INTERNAL_GUARD_ERROR", `Unknown reservation "${reservationId}".`, {
+        hint: "Verify reservationId returned by /v1/authorize.",
+      });
+    }
+    if (!opts?.isAdmin) {
+      if (!opts?.callerAgentId || !record.agentId || record.agentId !== opts.callerAgentId) {
+        throw new AuthError(
+          "AUTH_AGENT_MISMATCH",
+          `Agent "${opts?.callerAgentId ?? "unknown"}" cannot finalize reservation "${reservationId}" owned by "${record.agentId ?? "unassigned"}".`,
+          {
+            hint: "An agent API key may only settle, release, or mark ambiguous its own reservations.",
+          },
+        );
+      }
+    }
+
+    const reservedAmount: MicroMoney = { microAmount: record.amountMicro, currency: record.currency };
+    const dims: Record<string, string> = { ...(record.metadata?.dimensions ?? {}) };
+    if (record.agentId && !dims.agent) {
+      dims.agent = record.agentId;
+    }
+    const intent: NormalizedActionIntent = {
+      action: record.metadata?.action ?? "unknown",
+      rail: record.metadata?.rail ?? "custom",
+      amount: reservedAmount,
+      ...(record.metadata?.recipient ? { recipient: record.metadata.recipient } : {}),
+      dimensions: dims,
+      ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
+      ...(record.metadata?.facts ? { facts: record.metadata.facts } : {}),
+    };
+    const buckets = buildBucketConstraints(intent, activeLimits.buckets ?? []);
+    return { record, intent, reservedAmount, buckets };
   }
 
   function guard<TArgs, TResult>(
@@ -837,6 +981,71 @@ export function createGardit(config: GarditConfig): GarditEngine {
         reason: params.reason,
         actorId: params.actorId,
       });
+    },
+    async settleById(reservationId, actual, externalRef, opts) {
+      const { record, intent, reservedAmount, buckets } = await loadOwnedReservation(reservationId, opts);
+      if (record.status === "SETTLED") {
+        throw new GarditError(
+          "INTERNAL_GUARD_ERROR",
+          `Reservation "${reservationId}" has already been finalized (SETTLED).`,
+          { hint: "Ensure /v1/settle is called only once per reservation." },
+        );
+      }
+      return finalizeSettle({
+        reservationId,
+        reservedAmount,
+        intent,
+        intentHash: record.intentHash,
+        buckets,
+        actual,
+        externalRef,
+      });
+    },
+    async releaseById(reservationId, reason, opts) {
+      const { record, intent, reservedAmount } = await loadOwnedReservation(reservationId, opts);
+      if (record.status !== "RESERVED") {
+        throw new GarditError(
+          "INTERNAL_GUARD_ERROR",
+          `Reservation "${reservationId}" has already been finalized (${record.status}).`,
+          { hint: "Verify reservationId from /v1/authorize and ensure release is called only once." },
+        );
+      }
+      return finalizeRelease({
+        reservationId,
+        reservedAmount,
+        intent,
+        intentHash: record.intentHash,
+        reason,
+      });
+    },
+    async markAmbiguousById(reservationId, reason, opts) {
+      const { record, intent, reservedAmount } = await loadOwnedReservation(reservationId, opts);
+      if (record.status !== "RESERVED") {
+        throw new GarditError(
+          "INTERNAL_GUARD_ERROR",
+          `Reservation "${reservationId}" has already been finalized (${record.status}).`,
+          { hint: "Verify reservationId from /v1/authorize and ensure ambiguous is called only once." },
+        );
+      }
+      return finalizeAmbiguous({
+        reservationId,
+        reservedAmount,
+        intent,
+        intentHash: record.intentHash,
+        reason,
+      });
+    },
+    async healthCheck() {
+      if (!store.healthCheck) {
+        return { ok: true, store: "custom" };
+      }
+      return store.healthCheck();
+    },
+    hydrateReceipts(receipts) {
+      if (receipts.length === 0) return;
+      receiptLog.length = 0;
+      receiptLog.push(...receipts);
+      prevHash = receipts[receipts.length - 1]!.hash;
     },
     updateLimits(nextLimits) {
       activeLimits = nextLimits;

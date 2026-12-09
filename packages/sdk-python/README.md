@@ -64,3 +64,7 @@ async def refund_invoice_async(invoice_id: str, amount_usd: str) -> dict:
 - [FastMCP Example](https://github.com/soltrix-studios/gardit/blob/main/packages/sdk-python/examples/fastmcp_refund.py)
 - [LangGraph Approval Example](https://github.com/soltrix-studios/gardit/blob/main/packages/sdk-python/examples/langgraph_approval.py)
 - [Changelog](https://github.com/soltrix-studios/gardit/blob/main/CHANGELOG.md)
+
+## License
+
+Apache-2.0

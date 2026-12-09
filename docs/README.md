@@ -14,6 +14,8 @@ Technical reference for `gardit`, `@gardit/server`, and the Python SDK.
 
 ## Additional Resources
 
+- [Stripe Refund Agent Starter (`examples/stripe-refund-agent-ts`)](../examples/stripe-refund-agent-ts/README.md)
+- [LangGraph + FastMCP Python Starter (`examples/langgraph-approval-py`)](../examples/langgraph-approval-py/README.md)
 - [Project README](../README.md)
 - [Changelog](../CHANGELOG.md)
 - [Security Policy](../SECURITY.md)

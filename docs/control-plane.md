@@ -70,6 +70,11 @@ await server.listen(8080, "127.0.0.1");
 | `GARDIT_BOOTSTRAP_AGENT_KEY` | unset | Optional initial `grdt_agent_*` API key |
 | `GARDIT_BOOTSTRAP_AGENT_ID` | `default-agent` | Server-bound `agentId` for `GARDIT_BOOTSTRAP_AGENT_KEY` |
 | `GARDIT_BOOTSTRAP_ADMIN_KEY` | unset | Optional initial `grdt_admin_*` headless Bearer key |
+| `GARDIT_METRICS_TOKEN` | unset | Optional Bearer token for `GET /metrics` scraping (otherwise requires Admin auth) |
+| `GARDIT_WEBHOOK_URL` | unset | Comma-separated outbound webhook target URLs |
+| `GARDIT_WEBHOOK_SECRET` | unset | Shared secret for HMAC-SHA256 webhook signatures |
+| `GARDIT_WEBHOOK_EVENTS` | all 4 events | Comma-separated event filter (`approval.created`, `approval.decided`, `kill_switch.triggered`, `receipt.ambiguous`) |
+| `GARDIT_WEBHOOK_ALLOW_INSECURE` | `"false"` | Set `"true"` to allow `http://` webhook targets for local dev (cloud metadata IPs remain blocked) |
 
 ---
 
@@ -88,7 +93,9 @@ Served directly from `GET /` with zero external CDN dependencies and `X-Frame-Op
 
 | Method & Path | Scope | Description |
 | --- | --- | --- |
-| `GET /healthz` | Public | Returns `{ ok: true, service: "gardit-server", version: "0.1.2" }` |
+| `GET /healthz` | Public | Returns `{ ok: true, service: "gardit-server", version: "0.2.0" }` |
+| `GET /readyz` | Public | Runs live backing-store probe (`SELECT 1` / `PING`); returns `503 STORE_UNAVAILABLE` if unreachable |
+| `GET /metrics` | Token / Admin | Prometheus text exposition (`gardit_authorizations_total`, `gardit_finalizations_total`, `gardit_webhook_deliveries_total`, etc.) |
 | `GET /` | Public | Embedded zero-CDN Web Dashboard HTML |
 | `POST /auth/login` | Public | Exchanges `adminPassword` for `HttpOnly` cookie + CSRF token |
 | `POST /auth/logout` | UI Session | Clears session cookie |
@@ -144,7 +151,16 @@ curl -sS -X POST http://127.0.0.1:8080/v1/kill-switches \
 
 ---
 
-## 5. Python SDK (`pip install gardit`)
+## 5. Outbound Signed Webhooks
+
+`@gardit/server` dispatches asynchronous, non-blocking signed webhooks over HTTPS (`redirect: "error"`, 5s timeout, 3 bounded exponential retries, metadata-IP SSRF protection) for `approval.created`, `approval.decided`, `kill_switch.triggered`, and `receipt.ambiguous`:
+
+- **Headers:** `X-Gardit-Event`, `X-Gardit-Delivery`, `X-Gardit-Timestamp`, `X-Gardit-Signature: t=<unix>,v1=<hex(HMAC-SHA256(secret, "${ts}.${rawBody}"))>`.
+- **Redis-only notice:** When running `REDIS_URL` without `DATABASE_URL`, keys, policies, and capped receipts (`10,000`) persist in Redis (requires Redis AOF/RDB for restart durability; configure `DATABASE_URL` for unbounded PostgreSQL audit history).
+
+---
+
+## 6. Python SDK (`pip install gardit`)
 
 The Python SDK ([`packages/sdk-python`](../packages/sdk-python/README.md)) connects Python AI agents (`FastMCP`, `LangGraph`, custom scripts) to the Control Plane over `httpx`:
 

@@ -13,17 +13,21 @@ import {
   type MarkAmbiguousRequest,
   type ReconcileRequest,
   type ReleaseRequest,
+  type ReservationMetadata,
+  type ReservationRecord,
   type ReserveOutcome,
   type ReserveRequest,
   type SettleOutcome,
   type SettleRequest,
   type StoreAdapter,
+  type StoreHealthStatus,
   type WindowUnit,
 } from "./types.js";
 
 /** Duck-typed Redis client compatible with `ioredis` and `node-redis` adapters. */
 export interface RedisEvalClient {
   eval(script: string, numKeys: number, ...args: Array<string | number>): Promise<unknown>;
+  ping?(): Promise<string>;
 }
 
 /**
@@ -266,7 +270,8 @@ end
 
 local reservedAmt = tonumber(redis.call('HGET', resKey, 'amount') or '0')
 local zMember = redis.call('HGET', resKey, 'zMember') or ''
-local idemKey = redis.call('HGET', resKey, 'idemKey') or idemKeyArg
+local idemKey = redis.call('HGET', resKey, 'idemKey')
+if not idemKey or idemKey == '' then idemKey = idemKeyArg end
 local intentHash = redis.call('HGET', resKey, 'intentHash') or ''
 
 local lateSettlement = false
@@ -341,7 +346,8 @@ end
 
 local reservedAmt = tonumber(redis.call('HGET', resKey, 'amount') or '0')
 local zMember = redis.call('HGET', resKey, 'zMember') or ''
-local idemKey = redis.call('HGET', resKey, 'idemKey') or idemKeyArg
+local idemKey = redis.call('HGET', resKey, 'idemKey')
+if not idemKey or idemKey == '' then idemKey = idemKeyArg end
 local intentHash = redis.call('HGET', resKey, 'intentHash') or ''
 
 local numPairs = math.floor((#KEYS - 2) / 2)
@@ -386,7 +392,8 @@ local status = redis.call('HGET', resKey, 'status')
 if status == 'RESERVED' then
   redis.call('HSET', resKey, 'status', 'AMBIGUOUS')
 end
-local idemKey = redis.call('HGET', resKey, 'idemKey') or idemKeyArg
+local idemKey = redis.call('HGET', resKey, 'idemKey')
+if not idemKey or idemKey == '' then idemKey = idemKeyArg end
 local intentHash = redis.call('HGET', resKey, 'intentHash') or ''
 if idemKey ~= '' then
   local receipt = cjson.decode(receiptJson)
@@ -430,6 +437,10 @@ export class RedisStore implements StoreAdapter {
 
   private resKey(id: string): string {
     return `${this.prefix}:res:${id}`;
+  }
+
+  private resMetaKey(id: string): string {
+    return `${this.prefix}:res_meta:${id}`;
   }
 
   private idemKey(key?: string): string {
@@ -527,6 +538,20 @@ export class RedisStore implements StoreAdapter {
 
       if (parsed.ok) {
         this.reservationBuckets.set(req.reservationId, sliceTrack);
+        const agentId = req.requestingAgentId ?? req.metadata?.agentId;
+        const metaPayload = {
+          agentId,
+          currency: req.currency,
+          amountMicro: req.amountMicro.toString(10),
+          intentHash: req.intentHash,
+          idempotencyKey: req.idempotencyKey,
+          expiresAtMs: nowMs + req.leaseTtlMs,
+          metadata: req.metadata ? (redactValue(req.metadata) as ReservationMetadata) : undefined,
+          sliceTrack,
+        };
+        const metaTtlMs = Math.max(req.leaseTtlMs, req.idempotencyTtlMs) + 60_000;
+        const SAVE_META = `redis.call('SET', KEYS[1], ARGV[1], 'PX', tonumber(ARGV[2])); return 1`;
+        await this.client.eval(SAVE_META, 1, this.resMetaKey(req.reservationId), JSON.stringify(metaPayload), metaTtlMs);
         return { ok: true, reservationId: parsed.reservationId ?? req.reservationId };
       }
       if (parsed.code === "ALREADY_COMMITTED") {
@@ -558,12 +583,34 @@ export class RedisStore implements StoreAdapter {
     }
   }
 
-  private resolveBucketKeyPairs(
+  private async loadReservationMeta(reservationId: string): Promise<{
+    agentId?: string;
+    currency?: string;
+    amountMicro?: string;
+    intentHash?: string;
+    idempotencyKey?: string;
+    expiresAtMs?: number;
+    metadata?: ReservationMetadata;
+    sliceTrack?: readonly { sliceKey: string; expZsetKey: string }[];
+  } | null> {
+    const GET_META = `return redis.call('GET', KEYS[1])`;
+    const raw = await this.client.eval(GET_META, 1, this.resMetaKey(reservationId));
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(String(raw));
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveBucketKeyPairs(
     reservationId: string,
     fallbackBuckets?: ReserveRequest["buckets"],
     nowMs = Date.now(),
-  ): string[] {
-    const tracked = this.reservationBuckets.get(reservationId);
+    metaSliceTrack?: readonly { sliceKey: string; expZsetKey: string }[],
+  ): Promise<string[]> {
+    const tracked = this.reservationBuckets.get(reservationId) ?? metaSliceTrack;
     if (tracked) {
       return tracked.flatMap((t) => [t.sliceKey, t.expZsetKey]);
     }
@@ -580,10 +627,21 @@ export class RedisStore implements StoreAdapter {
   async settle(req: SettleRequest): Promise<SettleOutcome> {
     assertSafeMicroAmount(req.actualAmountMicro, "RedisStore.settle.actualAmountMicro");
     const nowMs = req.nowMs ?? Date.now();
-    const keyPairs = this.resolveBucketKeyPairs(req.reservationId, req.buckets, nowMs);
-    const keys = [this.idemKey(req.receipt.idempotencyKey), this.resKey(req.reservationId), ...keyPairs];
-
     try {
+      const hasLocal = this.reservationBuckets.has(req.reservationId);
+      const meta = hasLocal ? null : await this.loadReservationMeta(req.reservationId);
+      const keyPairs = await this.resolveBucketKeyPairs(
+        req.reservationId,
+        req.buckets,
+        nowMs,
+        meta?.sliceTrack,
+      );
+      const keys = [
+        this.idemKey(req.receipt.idempotencyKey ?? meta?.idempotencyKey),
+        this.resKey(req.reservationId),
+        ...keyPairs,
+      ];
+
       const raw = await this.client.eval(
         SETTLE_LUA,
         keys.length,
@@ -606,10 +664,17 @@ export class RedisStore implements StoreAdapter {
 
   async release(req: ReleaseRequest): Promise<void> {
     const nowMs = req.nowMs ?? Date.now();
-    const keyPairs = this.resolveBucketKeyPairs(req.reservationId, undefined, nowMs);
-    const keys = ["", this.resKey(req.reservationId), ...keyPairs];
-
     try {
+      const hasLocal = this.reservationBuckets.has(req.reservationId);
+      const meta = hasLocal ? null : await this.loadReservationMeta(req.reservationId);
+      const keyPairs = await this.resolveBucketKeyPairs(
+        req.reservationId,
+        undefined,
+        nowMs,
+        meta?.sliceTrack,
+      );
+      const keys = [this.idemKey(meta?.idempotencyKey), this.resKey(req.reservationId), ...keyPairs];
+
       await this.client.eval(
         RELEASE_LUA,
         keys.length,
@@ -623,6 +688,83 @@ export class RedisStore implements StoreAdapter {
         `RedisStore.release failed: ${err instanceof Error ? err.message : String(err)}`,
         err,
       );
+    }
+  }
+
+  async getReservation(reservationId: string, nowMs = Date.now()): Promise<ReservationRecord | undefined> {
+    try {
+      const GET_RES_STATE = `
+        local meta = redis.call('GET', KEYS[1])
+        local status = redis.call('HGET', KEYS[2], 'status') or ''
+        local actual = redis.call('HGET', KEYS[2], 'actual') or '0'
+        local amt = redis.call('HGET', KEYS[2], 'amount') or ''
+        local ih = redis.call('HGET', KEYS[2], 'intentHash') or ''
+        local ik = redis.call('HGET', KEYS[2], 'idemKey') or ''
+        if not meta and status == '' then return nil end
+        return cjson.encode({ meta = meta, status = status, actual = actual, amt = amt, ih = ih, ik = ik })
+      `;
+      const raw = await this.client.eval(GET_RES_STATE, 2, this.resMetaKey(reservationId), this.resKey(reservationId));
+      if (!raw) return undefined;
+      const parsed = JSON.parse(String(raw)) as {
+        meta?: string | null;
+        status?: string;
+        actual?: string;
+        amt?: string;
+        ih?: string;
+        ik?: string;
+      };
+      const meta = parsed.meta ? (JSON.parse(parsed.meta) as {
+        agentId?: string;
+        currency?: string;
+        amountMicro?: string;
+        intentHash?: string;
+        idempotencyKey?: string;
+        expiresAtMs?: number;
+        metadata?: ReservationMetadata;
+      }) : null;
+
+      let status = (parsed.status || "") as ReservationRecord["status"] | "";
+      const expiresAtMs = meta?.expiresAtMs ?? nowMs;
+      if (!status) {
+        status = expiresAtMs <= nowMs ? "RELEASED" : "RESERVED";
+      } else if (status === "RESERVED" && meta?.expiresAtMs !== undefined && meta.expiresAtMs <= nowMs) {
+        status = "RELEASED";
+      }
+
+      return {
+        reservationId,
+        status,
+        amountMicro: BigInt(meta?.amountMicro ?? (parsed.amt || "0")),
+        actualMicro: BigInt(parsed.actual || "0"),
+        currency: meta?.currency ?? "USD",
+        intentHash: meta?.intentHash ?? parsed.ih ?? "",
+        idempotencyKey: meta?.idempotencyKey ?? (parsed.ik || undefined),
+        agentId: meta?.agentId ?? meta?.metadata?.agentId,
+        expiresAtMs,
+        metadata: meta?.metadata,
+      };
+    } catch (err) {
+      throw new StoreUnavailableError(
+        `RedisStore.getReservation failed: ${err instanceof Error ? err.message : String(err)}`,
+        err,
+      );
+    }
+  }
+
+  async healthCheck(): Promise<StoreHealthStatus> {
+    try {
+      if (this.client.ping) {
+        await this.client.ping();
+      } else {
+        await this.client.eval(`return redis.call('PING')`, 0);
+      }
+      return { ok: true, store: "redis" };
+    } catch (err) {
+      return {
+        ok: false,
+        store: "redis",
+        detail: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 

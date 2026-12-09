@@ -1,30 +1,46 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   amount,
+  ApprovalRequiredError,
   AuthError,
   createGardit,
   FactBindingError,
   GarditError,
   MemoryStore,
   serializeMicroMoney,
+  StoreUnavailableError,
   usd,
   verifyReceiptChain,
   type ActionIntent,
-  type AuthorizationHandle,
   type GarditConfig,
   type GarditEngine,
   type MicroMoney,
   type StoreAdapter,
 } from "gardit";
-import { AuthManager, CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, type AuthPrincipal } from "./auth.js";
+import { AuthManager, CSRF_COOKIE_NAME, safeEqualStr, SESSION_COOKIE_NAME, type AuthPrincipal } from "./auth.js";
+import { ServerMetricsCollector } from "./metrics.js";
+import {
+  deserializeLimits,
+  MemoryControlPlaneStateStore,
+  serializeLimits,
+  type ControlPlaneStateStore,
+} from "./state-store.js";
 import { renderDashboardHtml } from "./ui.js";
+import { WebhookDispatcher, type WebhookTargetConfig } from "./webhooks.js";
 
 export interface GarditServerOptions {
   readonly store?: StoreAdapter;
+  readonly stateStore?: ControlPlaneStateStore;
   readonly adminPassword: string;
   readonly keyPepper?: string;
   readonly cookieSecret?: string;
   readonly secureCookies?: boolean;
+  readonly metricsToken?: string;
+  readonly webhooks?: readonly WebhookTargetConfig[];
+  readonly webhookAllowInsecure?: boolean;
+  readonly webhookRetryDelaysMs?: readonly number[];
+  readonly webhookTimeoutMs?: number;
+  readonly webhookFetch?: typeof globalThis.fetch;
   readonly signingKeyPem?: string;
   readonly publicKeyPem?: string;
   readonly limits?: GarditConfig["limits"];
@@ -38,6 +54,8 @@ export interface GarditServerInstance {
   readonly server: Server;
   readonly engine: GarditEngine;
   readonly auth: AuthManager;
+  readonly webhooks: WebhookDispatcher;
+  init(): Promise<void>;
   listen(port?: number, host?: string): Promise<{ url: string; port: number }>;
   close(): Promise<void>;
 }
@@ -129,7 +147,10 @@ function statusCodeForError(err: GarditError): number {
   }
 }
 
-function sendError(res: ServerResponse, err: unknown): void {
+function sendError(res: ServerResponse, err: unknown, metrics?: ServerMetricsCollector): void {
+  if (err instanceof StoreUnavailableError) {
+    metrics?.recordStoreError();
+  }
   if (err instanceof GarditError) {
     sendJson(res, statusCodeForError(err), { error: err.toJSON() });
     return;
@@ -158,12 +179,49 @@ function requireAdmin(principal: AuthPrincipal): void {
 
 export function createGarditServer(options: GarditServerOptions): GarditServerInstance {
   const store = options.store ?? new MemoryStore();
+  const stateStore = options.stateStore ?? new MemoryControlPlaneStateStore();
+  const metrics = new ServerMetricsCollector();
+  const webhooks = new WebhookDispatcher({
+    targets: options.webhooks ?? [],
+    allowInsecure: options.webhookAllowInsecure,
+    retryDelaysMs: options.webhookRetryDelaysMs,
+    timeoutMs: options.webhookTimeoutMs,
+    fetchFn: options.webhookFetch,
+    onDelivery: (status) => {
+      metrics.recordWebhookDelivery(status);
+    },
+  });
+
   const engine = createGardit({
     store,
     limits: options.limits ?? { buckets: [] },
     factBinding: options.factBinding,
     approval: options.approval,
     receipts: options.signingKeyPem ? { signingKeyPem: options.signingKeyPem } : undefined,
+    onDecision: async (receipt) => {
+      metrics.recordReceipt(receipt);
+      if (receipt.decision === "AMBIGUOUS") {
+        webhooks.enqueue("receipt.ambiguous", {
+          receiptId: receipt.receiptId,
+          action: receipt.action,
+          rail: receipt.rail,
+          idempotencyKey: receipt.idempotencyKey,
+          intentHash: receipt.intentHash,
+          currency: receipt.currency,
+          reservedMicro: receipt.reservedMicro,
+          dimensions: receipt.dimensions,
+          reason: receipt.reason,
+        });
+      }
+      try {
+        await stateStore.appendReceipt(receipt);
+      } catch (err) {
+        metrics.recordStoreError();
+        console.error(
+          `[gardit-server] Failed to persist receipt "${receipt.receiptId}": ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    },
   });
 
   const auth = new AuthManager({
@@ -179,7 +237,27 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
     auth.registerKnownKey(k.rawKey, { role: "admin", label: k.label });
   }
 
-  const handles = new Map<string, { handle: AuthorizationHandle; agentId?: string }>();
+  let initPromise: Promise<void> | null = null;
+  async function init(): Promise<void> {
+    if (!initPromise) {
+      initPromise = (async () => {
+        const persistedKeys = await stateStore.listApiKeys();
+        for (const k of persistedKeys) {
+          auth.loadPersistedKey(k);
+        }
+        const persistedLimits = await stateStore.getPolicyLimits();
+        if (persistedLimits) {
+          engine.updateLimits(deserializeLimits(persistedLimits));
+        }
+        const persistedReceipts = await stateStore.listReceipts();
+        if (persistedReceipts.length > 0) {
+          engine.hydrateReceipts(persistedReceipts);
+        }
+      })();
+    }
+    return initPromise;
+  }
+
   const dashboardHtml = renderDashboardHtml();
 
   const server = createServer(async (req, res) => {
@@ -188,9 +266,57 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
     const path = url.pathname;
 
     try {
-      // Public routes
+      // Public liveness & readiness routes
       if (method === "GET" && path === "/healthz") {
-        sendJson(res, 200, { ok: true, service: "gardit-server", version: "0.1.2" });
+        sendJson(res, 200, { ok: true, service: "gardit-server", version: "0.2.0" });
+        return;
+      }
+
+      if (method === "GET" && path === "/readyz") {
+        const health = await engine.healthCheck();
+        if (!health.ok) {
+          metrics.recordStoreError();
+          sendJson(res, 503, {
+            ...health,
+            error: {
+              code: "STORE_UNAVAILABLE",
+              message: health.detail ?? `Backing store "${health.store}" failed readiness check.`,
+              hint: "Verify PostgreSQL/Redis connectivity and credentials.",
+            },
+          });
+          return;
+        }
+        sendJson(res, 200, health);
+        return;
+      }
+
+      if (method === "GET" && path === "/metrics") {
+        const authHeader = req.headers.authorization;
+        const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+        const metricsTokenAuthorized = Boolean(
+          options.metricsToken && bearerToken && safeEqualStr(bearerToken, options.metricsToken),
+        );
+        if (!metricsTokenAuthorized) {
+          const principal = auth.authenticate(req);
+          requireAdmin(principal);
+        }
+        let activeKillSwitches = 0;
+        let pendingApprovals = 0;
+        try {
+          const [switches, pending] = await Promise.all([
+            engine.listKillSwitches(),
+            engine.listApprovals("PENDING"),
+          ]);
+          activeKillSwitches = switches.filter((s) => s.active).length;
+          pendingApprovals = pending.length;
+        } catch {
+          metrics.recordStoreError();
+        }
+        res.writeHead(200, {
+          "content-type": "text/plain; version=0.0.4; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        res.end(metrics.renderPrometheus({ activeKillSwitches, pendingApprovals }));
         return;
       }
 
@@ -302,11 +428,26 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
             : {}),
         };
 
-        const handle = await engine.authorize(intent);
-        handles.set(handle.reservationId, {
-          handle,
-          agentId: principal.agentId ?? dims.agent,
-        });
+        let handle;
+        try {
+          handle = await engine.authorize(intent);
+        } catch (err) {
+          if (err instanceof ApprovalRequiredError) {
+            webhooks.enqueue("approval.created", {
+              approvalId: err.approvalId,
+              intentHash: err.intentHash,
+              action: intent.action,
+              rail: intent.rail,
+              agentId: dims.agent,
+              recipient: intent.recipient,
+              amountMicro: err.amountMicro,
+              amountFormatted: err.amountFormatted,
+              currency: err.currency,
+              expiresAtIso: err.expiresAtIso,
+            });
+          }
+          throw err;
+        }
 
         sendJson(res, 200, {
           reservationId: handle.reservationId,
@@ -330,35 +471,26 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
       if (method === "POST" && (path === "/v1/settle" || path === "/v1/release" || path === "/v1/ambiguous")) {
         const body = await readJsonBody(req);
         const reservationId = typeof body.reservationId === "string" ? body.reservationId : "";
-        const entry = handles.get(reservationId);
-        if (!entry) {
-          throw new GarditError("INTERNAL_GUARD_ERROR", `Unknown or already finalized reservation "${reservationId}".`, {
-            hint: "Verify reservationId from /v1/authorize and ensure settle/release/ambiguous is called only once.",
-          });
-        }
-        if (principal.role === "agent" && principal.agentId && entry.agentId && entry.agentId !== principal.agentId) {
-          throw new AuthError(
-            "AUTH_AGENT_MISMATCH",
-            `Agent "${principal.agentId}" cannot finalize reservation owned by "${entry.agentId}".`,
-          );
-        }
+        const callerOpts = {
+          callerAgentId: principal.agentId,
+          isAdmin: principal.role === "admin",
+        };
 
-        handles.delete(reservationId);
         if (path === "/v1/settle") {
           const actual = body.actualAmount ? parseSerializedMoney(body.actualAmount, "actualAmount") : undefined;
           const externalRef = typeof body.externalRef === "string" ? body.externalRef : undefined;
-          const receipt = await entry.handle.settle(actual, externalRef);
+          const receipt = await engine.settleById(reservationId, actual, externalRef, callerOpts);
           sendJson(res, 200, { receipt });
           return;
         }
         if (path === "/v1/release") {
           const reason = typeof body.reason === "string" ? body.reason : undefined;
-          const receipt = await entry.handle.release(reason);
+          const receipt = await engine.releaseById(reservationId, reason, callerOpts);
           sendJson(res, 200, { receipt });
           return;
         }
         const reason = typeof body.reason === "string" ? body.reason : undefined;
-        const receipt = await entry.handle.markAmbiguous(reason);
+        const receipt = await engine.markAmbiguousById(reservationId, reason, callerOpts);
         sendJson(res, 200, { receipt });
         return;
       }
@@ -417,6 +549,15 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
         const active = Boolean(body.active);
         const reason = typeof body.reason === "string" ? body.reason : undefined;
         const record = await engine.setKillSwitch(scope, active, { reason, updatedBy: principal.actorId });
+        if (active) {
+          webhooks.enqueue("kill_switch.triggered", {
+            scope: record.scope,
+            active: record.active,
+            reason: record.reason,
+            updatedBy: record.updatedBy,
+            updatedAtMs: record.updatedAtMs,
+          });
+        }
         const audit = await engine.appendAuditEvent({
           action: active ? "admin:kill_switch_activated" : "admin:kill_switch_cleared",
           actorId: principal.actorId,
@@ -444,6 +585,18 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
           decision,
           decidedBy: principal.actorId,
           reason,
+        });
+        webhooks.enqueue("approval.decided", {
+          approvalId: record.approvalId,
+          intentHash: record.intentHash,
+          decision: record.status,
+          action: record.action,
+          rail: record.rail,
+          agentId: record.agentId,
+          amountMicro: record.amountMicro,
+          currency: record.currency,
+          decidedBy: record.decidedBy,
+          reason: record.reason,
         });
         const audit = await engine.appendAuditEvent({
           action: decision === "APPROVED" ? "admin:approval_approved" : "admin:approval_rejected",
@@ -478,7 +631,9 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
           typeof body.perActionUsd === "string" && body.perActionUsd.trim()
             ? usd(body.perActionUsd.trim())
             : current.perAction;
-        engine.updateLimits({ ...current, perAction: nextPerAction });
+        const nextLimits = { ...current, perAction: nextPerAction };
+        engine.updateLimits(nextLimits);
+        await stateStore.savePolicyLimits(serializeLimits(nextLimits));
         const audit = await engine.appendAuditEvent({
           action: "admin:policy_updated",
           actorId: principal.actorId,
@@ -524,22 +679,24 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
         const label = typeof body.label === "string" ? body.label : `${role}-key`;
         const agentId = typeof body.agentId === "string" ? body.agentId : undefined;
         const minted = auth.mintApiKey({ role, label, agentId });
+        await stateStore.saveApiKey(minted.fullRecord);
         const audit = await engine.appendAuditEvent({
           action: "admin:api_key_minted",
           actorId: principal.actorId,
           facts: { keyId: minted.record.id, role, agentId: minted.record.agentId },
         });
-        sendJson(res, 201, { ...minted, auditReceipt: audit });
+        sendJson(res, 201, { rawKey: minted.rawKey, record: minted.record, auditReceipt: audit });
         return;
       }
 
       const keyMatch = /^\/v1\/keys\/([^/]+)$/.exec(path);
       if (method === "DELETE" && keyMatch) {
         const id = decodeURIComponent(keyMatch[1]!);
-        const revoked = auth.revokeKey(id);
-        if (!revoked) {
+        const revokedAtMs = auth.revokeKey(id);
+        if (revokedAtMs === null) {
           throw new GarditError("INTERNAL_GUARD_ERROR", `API key "${id}" not found or already revoked.`);
         }
+        await stateStore.revokeApiKey(id, revokedAtMs);
         const audit = await engine.appendAuditEvent({
           action: "admin:api_key_revoked",
           actorId: principal.actorId,
@@ -557,7 +714,7 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
         },
       });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, metrics);
     }
   });
 
@@ -565,7 +722,10 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
     server,
     engine,
     auth,
-    listen(port = 8080, host = "0.0.0.0") {
+    webhooks,
+    init,
+    async listen(port = 8080, host = "0.0.0.0") {
+      await init();
       return new Promise((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, host, () => {
@@ -577,6 +737,7 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
       });
     },
     close() {
+      webhooks.close();
       return new Promise((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });

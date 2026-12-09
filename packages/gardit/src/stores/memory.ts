@@ -12,11 +12,14 @@ import {
   type MarkAmbiguousRequest,
   type ReconcileRequest,
   type ReleaseRequest,
+  type ReservationMetadata,
+  type ReservationRecord,
   type ReserveOutcome,
   type ReserveRequest,
   type SettleOutcome,
   type SettleRequest,
   type StoreAdapter,
+  type StoreHealthStatus,
   type WindowUnit,
 } from "./types.js";
 
@@ -27,6 +30,8 @@ interface StoredReservation {
   readonly currency: string;
   readonly intentHash: string;
   readonly idempotencyKey?: string;
+  readonly agentId?: string;
+  readonly metadata?: ReservationMetadata;
   status: "RESERVED" | "SETTLED" | "RELEASED" | "AMBIGUOUS";
   readonly expiresAtMs: number;
   readonly windowSlices: Array<{
@@ -264,6 +269,7 @@ export class MemoryStore implements StoreAdapter {
       ledger.count += 1;
     }
 
+    const agentId = req.requestingAgentId ?? req.metadata?.agentId;
     this.reservations.set(req.reservationId, {
       reservationId: req.reservationId,
       amountMicro: req.amountMicro,
@@ -271,6 +277,8 @@ export class MemoryStore implements StoreAdapter {
       currency: req.currency,
       intentHash: req.intentHash,
       idempotencyKey: req.idempotencyKey,
+      ...(agentId ? { agentId } : {}),
+      ...(req.metadata ? { metadata: redactValue(req.metadata) as ReservationMetadata } : {}),
       status: "RESERVED",
       expiresAtMs: nowMs + req.leaseTtlMs,
       windowSlices: resolvedSlices,
@@ -411,6 +419,28 @@ export class MemoryStore implements StoreAdapter {
         if (req.receipt) idem.receipt = req.receipt;
       }
     }
+  }
+
+  async getReservation(reservationId: string, nowMs = Date.now()): Promise<ReservationRecord | undefined> {
+    this.sweep(nowMs);
+    const res = this.reservations.get(reservationId);
+    if (!res) return undefined;
+    return {
+      reservationId: res.reservationId,
+      status: res.status,
+      amountMicro: res.amountMicro,
+      actualMicro: res.actualMicro,
+      currency: res.currency,
+      intentHash: res.intentHash,
+      idempotencyKey: res.idempotencyKey,
+      agentId: res.agentId,
+      expiresAtMs: res.expiresAtMs,
+      metadata: res.metadata,
+    };
+  }
+
+  async healthCheck(): Promise<StoreHealthStatus> {
+    return { ok: true, store: "memory" };
   }
 
   async getUsage(bucketKey: string, window: WindowUnit = "day", nowMs = Date.now()): Promise<BucketUsage> {

@@ -44,9 +44,21 @@ describe("RedisStore & PostgresStore protocol contracts", () => {
 
   it("PostgresStore uses normalized gardit_bucket_entries + sorted advisory locks + lateSettlement", async () => {
     const executedSql: Array<{ sql: string; params?: unknown[] }> = [];
+    const appliedVersions = new Set<number>();
     const mockClient: PgPoolClient = {
       async query<Row = Record<string, unknown>>(sql: string, params?: unknown[]) {
         executedSql.push({ sql, params });
+        if (sql.includes("FROM gardit_schema_migrations")) {
+          return {
+            rows: Array.from(appliedVersions)
+              .sort((a, b) => a - b)
+              .map((v) => ({ version: v })) as Row[],
+          };
+        }
+        if (sql.includes("INSERT INTO gardit_schema_migrations") && params?.[0]) {
+          appliedVersions.add(Number(params[0]));
+          return { rows: [] as Row[] };
+        }
         if (sql.includes("FROM gardit_idempotency")) {
           return { rows: [] as Row[] };
         }
@@ -77,9 +89,20 @@ describe("RedisStore & PostgresStore protocol contracts", () => {
     };
 
     const pgStore = new PostgresStore(mockPool);
-    await pgStore.migrate();
-    expect(executedSql[0]?.sql).toContain("CREATE TABLE IF NOT EXISTS gardit_bucket_entries");
-    expect(executedSql[0]?.sql).toContain("idx_gardit_bkt_lookup");
+    const v1 = await pgStore.migrate();
+    expect(v1).toBe(2);
+    expect(executedSql.some((q) => q.sql.includes("pg_advisory_lock"))).toBe(true);
+    expect(executedSql.some((q) => q.sql.includes("pg_advisory_unlock"))).toBe(true);
+    expect(executedSql.some((q) => q.sql.includes("CREATE TABLE IF NOT EXISTS gardit_bucket_entries"))).toBe(true);
+    expect(executedSql.some((q) => q.sql.includes("CREATE TABLE IF NOT EXISTS gardit_api_keys"))).toBe(true);
+
+    // Idempotent second migrate() skips already-applied migrations
+    const preLen = executedSql.length;
+    const v2 = await pgStore.migrate();
+    expect(v2).toBe(2);
+    expect(executedSql.slice(preLen).some((q) => q.sql.includes("CREATE TABLE IF NOT EXISTS gardit_bucket_entries"))).toBe(
+      false,
+    );
 
     await pgStore.reserve({
       reservationId: "pg_res_1",

@@ -44,3 +44,140 @@ jobs:
           context: .
           file: docker/Dockerfile
           push: false
+
+  example-stripe-ts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Smoke test standalone stripe-refund-agent-ts against PR artifacts
+        env:
+          PORT: "8080"
+          GARDIT_ENDPOINT: "http://127.0.0.1:8080"
+          GARDIT_ADMIN_PASSWORD: "gardit-dev-admin"
+          GARDIT_DEFAULT_APPROVAL_ABOVE_USD: "50.00"
+          GARDIT_DEFAULT_PER_ACTION_USD: "200.00"
+          GARDIT_DEFAULT_AGENT_DAILY_USD: "500.00"
+          GARDIT_DEFAULT_AGENT_DAILY_COUNT: "100"
+          GARDIT_BOOTSTRAP_AGENT_ID: "refund-agent"
+          GARDIT_BOOTSTRAP_AGENT_KEY: "grdt_agent_example_refund_0001"
+          GARDIT_BOOTSTRAP_ADMIN_KEY: "grdt_admin_example_admin_0001"
+          MOCK_STRIPE: "true"
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/gardit-pack /tmp/example-stripe-ts
+          pnpm --filter gardit pack --pack-destination /tmp/gardit-pack
+          cp -r examples/stripe-refund-agent-ts/. /tmp/example-stripe-ts/
+          pushd /tmp/example-stripe-ts
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund /tmp/gardit-pack/gardit-*.tgz
+          npm run typecheck
+          popd
+
+          node packages/server/dist/bin.js >/tmp/gardit-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+
+          pushd /tmp/example-stripe-ts
+          npm run demo:auto
+          popd
+
+  integration-chaos:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: gardit
+          POSTGRES_PASSWORD: gardit_test_password
+          POSTGRES_DB: gardit
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gardit -d gardit"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm add -w pg ioredis
+      - name: Run live Redis & Postgres chaos integration suite
+        env:
+          GARDIT_TEST_POSTGRES_URL: postgres://gardit:gardit_test_password@127.0.0.1:5432/gardit
+          GARDIT_TEST_REDIS_URL: redis://127.0.0.1:6379
+        run: npx vitest run tests/integration/redis-postgres-chaos.test.ts
+
+  example-langgraph-py:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pip install httpx>=0.27.0 && pip install -e "./packages/sdk-python"
+      - name: Smoke test standalone langgraph-approval-py + signed webhooks against gardit-server
+        env:
+          PORT: "8080"
+          GARDIT_ENDPOINT: "http://127.0.0.1:8080"
+          GARDIT_ADMIN_PASSWORD: "gardit-dev-admin"
+          GARDIT_DEFAULT_APPROVAL_ABOVE_USD: "50.00"
+          GARDIT_DEFAULT_PER_ACTION_USD: "200.00"
+          GARDIT_DEFAULT_AGENT_DAILY_USD: "500.00"
+          GARDIT_DEFAULT_AGENT_DAILY_COUNT: "100"
+          GARDIT_BOOTSTRAP_AGENT_ID: "langgraph-refund-agent"
+          GARDIT_BOOTSTRAP_AGENT_KEY: "grdt_agent_example_lg_0001"
+          GARDIT_BOOTSTRAP_ADMIN_KEY: "grdt_admin_example_lg_0001"
+          GARDIT_WEBHOOK_URL: "http://127.0.0.1:19090/webhook"
+          GARDIT_WEBHOOK_SECRET: "whsec_example_langgraph_secret"
+          GARDIT_WEBHOOK_ALLOW_INSECURE: "true"
+        run: |
+          set -euo pipefail
+          node packages/server/dist/bin.js >/tmp/gardit-py-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          python examples/langgraph-approval-py/src/langgraph_agent.py --auto-approve --webhook-port 19090

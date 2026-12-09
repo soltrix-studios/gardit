@@ -1,0 +1,22 @@
+{
+  "name": "gardit-example-stripe-refund-agent",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Standalone Stripe Test Mode refund agent protected by a self-hosted Gardit Control Plane.",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "demo": "tsx src/run-and-break.ts",
+    "demo:auto": "tsx src/run-and-break.ts --auto-approve",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "gardit": "^0.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}

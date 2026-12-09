@@ -91,4 +91,85 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/soltrix-studios/gardit
             org.opencontainers.image.description=Self-hosted Transaction & Spend Control Plane for AI agents
-            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.licenses=Apache-2.0
+
+  smoke-examples:
+    if: github.repository == 'soltrix-studios/gardit'
+    needs: [publish-npm, publish-pypi, publish-docker]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install stripe-refund-agent-ts from published npm and verify GHCR Compose stack
+        env:
+          MOCK_STRIPE: "true"
+          GARDIT_ENDPOINT: "http://127.0.0.1:8080"
+          GARDIT_AGENT_KEY: "grdt_agent_example_refund_0001"
+          GARDIT_ADMIN_KEY: "grdt_admin_example_admin_0001"
+          GARDIT_ADMIN_PASSWORD: "gardit-dev-admin"
+        run: |
+          set -euo pipefail
+          cd examples/stripe-refund-agent-ts
+          for attempt in 1 2 3; do
+            if npm install --no-audit --no-fund; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 15
+          done
+          npm run typecheck
+          docker compose pull
+          docker compose up -d
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          npm run demo:auto
+      - name: Tear down TypeScript Compose stack
+        if: always()
+        working-directory: examples/stripe-refund-agent-ts
+        run: docker compose down -v
+      - name: Install langgraph-approval-py from published PyPI and verify GHCR Compose stack
+        env:
+          GARDIT_ENDPOINT: "http://127.0.0.1:8080"
+          GARDIT_AGENT_KEY: "grdt_agent_example_lg_0001"
+          GARDIT_ADMIN_KEY: "grdt_admin_example_lg_0001"
+          GARDIT_ADMIN_PASSWORD: "gardit-dev-admin"
+          GARDIT_WEBHOOK_URL: "http://host.docker.internal:19090/webhook"
+          GARDIT_WEBHOOK_SECRET: "whsec_example_langgraph_secret"
+          GARDIT_WEBHOOK_BIND: "0.0.0.0"
+        run: |
+          set -euo pipefail
+          cd examples/langgraph-approval-py
+          for attempt in 1 2 3; do
+            if pip install --no-cache-dir -r requirements.txt; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 15
+          done
+          docker compose up -d
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/readyz
+          python src/langgraph_agent.py --auto-approve --webhook-port 19090
+      - name: Tear down Python Compose stack
+        if: always()
+        working-directory: examples/langgraph-approval-py
+        run: docker compose down -v

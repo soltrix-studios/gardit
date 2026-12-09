@@ -1,8 +1,8 @@
 {
   "name": "@gardit/server",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Self-hosted Control Plane HTTP API & Web Dashboard for gardit with atomic budgets, Emergency Kill Switch, Approval Queue, and hash-chained audit logs.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
   "repository": {

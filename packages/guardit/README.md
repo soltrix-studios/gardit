@@ -10,4 +10,4 @@ npm install gardit
 
 ## License
 
-MIT
+Apache-2.0

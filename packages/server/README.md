@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/%40gardit%2Fserver?logo=npm)](https://www.npmjs.com/package/@gardit/server)
 [![Docker](https://img.shields.io/badge/ghcr.io-soltrix--studios%2Fgardit-blue?logo=docker)](https://github.com/soltrix-studios/gardit/pkgs/container/gardit)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
 Self-hosted Gardit Control Plane (HTTP API + embedded zero-CDN Web Dashboard) backed by PostgreSQL (`pg`) and Redis (`ioredis`), or in-process `MemoryStore` for local testing.
 
@@ -12,6 +12,8 @@ Self-hosted Gardit Control Plane (HTTP API + embedded zero-CDN Web Dashboard) ba
 - **Human Approval Queue:** Single-use operator approvals (`HTTP 202` challenge resume) holding zero budget while `PENDING`.
 - **Live Ledger & Cryptographic Audit:** Tamper-evident hash-chained receipts (`GET /v1/receipts/verify`) and manual `AMBIGUOUS` timeout reconciliation (`POST /v1/reconcile`).
 - **API Key Isolation:** Server-side `agentId` enforcement on `grdt_agent_*` keys, HMAC-SHA256 hashed storage, and `HttpOnly` + `X-Gardit-CSRF` Web UI authentication.
+- **Stateless Restart-Safe Control Plane:** Reservations, minted API keys, policy updates, and hash-chained receipts persist across restarts (`PostgresStore` schema migrations v1/v2 or `RedisStore`).
+- **Observability & Outbound Signed Webhooks:** `/healthz`, `/readyz`, auth-gated Prometheus `/metrics`, and non-blocking HMAC-signed webhooks (`approval.created`, `approval.decided`, `kill_switch.triggered`, `receipt.ambiguous`).
 
 ## Quickstart
 
@@ -57,4 +59,4 @@ See the full [Control Plane & API Reference](https://github.com/soltrix-studios/
 
 ## License
 
-MIT
+Apache-2.0
