@@ -74,9 +74,10 @@ jobs:
           mkdir -p /tmp/gardit-pack /tmp/example-stripe-ts
           pnpm --filter gardit pack --pack-destination /tmp/gardit-pack
           cp -r examples/stripe-refund-agent-ts/. /tmp/example-stripe-ts/
+          TARBALL=$(ls /tmp/gardit-pack/gardit-*.tgz | head -n 1)
+          node -e 'const fs = require("node:fs"); const p = "/tmp/example-stripe-ts/package.json"; const pkg = JSON.parse(fs.readFileSync(p, "utf8")); pkg.dependencies.gardit = "file:" + process.argv[1]; fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");' "$TARBALL"
           pushd /tmp/example-stripe-ts
           npm install --no-audit --no-fund
-          npm install --no-save --no-audit --no-fund /tmp/gardit-pack/gardit-*.tgz
           npm run typecheck
           popd
 
