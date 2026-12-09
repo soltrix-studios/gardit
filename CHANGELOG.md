@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-09
+
 ### Added
 - Full documentation suite under [`docs/`](./docs/README.md) covering architecture, 11 fact-binding checks, Redis/Postgres stores, SDK adapters, and the Control Plane server & Python SDK.
 - Changelog tracking in [`CHANGELOG.md`](./CHANGELOG.md).
@@ -14,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Automated Soltrix Studios public repository metadata & history-preserving commit replay workflows.
 
 ### Changed
+- Upgraded root [`README.md`](./README.md) and package READMEs (`gardit`, `@gardit/server`, `sdk-python`) with npm, PyPI, and GHCR Docker install guides and documentation links.
+- Wired `homepage` (`https://gardit.soltrixstudios.com`) across npm and PyPI manifests and updated [`SECURITY.md`](./SECURITY.md) contact to `gardit@soltrixstudios.com`.
+- Attributed public Soltrix Studios commits exclusively to `Soltrix Studios` while preserving original commit messages and timestamps.
 - Standardized documentation typography across READMEs, package descriptions, Control Plane UI title, and inline code comments.
 - Enabled `FROM --platform=$BUILDPLATFORM` native builder compilation in `docker/Dockerfile` and added the prebuilt `ghcr.io/soltrix-studios/gardit:latest` image reference in `docker/docker-compose.yml`.
 

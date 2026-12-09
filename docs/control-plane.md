@@ -88,7 +88,7 @@ Served directly from `GET /` with zero external CDN dependencies and `X-Frame-Op
 
 | Method & Path | Scope | Description |
 | --- | --- | --- |
-| `GET /healthz` | Public | Returns `{ ok: true, service: "gardit-server", version: "0.1.1" }` |
+| `GET /healthz` | Public | Returns `{ ok: true, service: "gardit-server", version: "0.1.2" }` |
 | `GET /` | Public | Embedded zero-CDN Web Dashboard HTML |
 | `POST /auth/login` | Public | Exchanges `adminPassword` for `HttpOnly` cookie + CSRF token |
 | `POST /auth/logout` | UI Session | Clears session cookie |
