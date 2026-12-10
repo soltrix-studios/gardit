@@ -93,7 +93,7 @@ Served directly from `GET /` with zero external CDN dependencies and `X-Frame-Op
 
 | Method & Path | Scope | Description |
 | --- | --- | --- |
-| `GET /healthz` | Public | Returns `{ ok: true, service: "gardit-server", version: "0.2.0" }` |
+| `GET /healthz` | Public | Returns `{ ok: true, service: "gardit-server", version: "0.2.1" }` |
 | `GET /readyz` | Public | Runs live backing-store probe (`SELECT 1` / `PING`); returns `503 STORE_UNAVAILABLE` if unreachable |
 | `GET /metrics` | Token / Admin | Prometheus text exposition (`gardit_authorizations_total`, `gardit_finalizations_total`, `gardit_webhook_deliveries_total`, etc.) |
 | `GET /` | Public | Embedded zero-CDN Web Dashboard HTML |

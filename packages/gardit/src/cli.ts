@@ -5,7 +5,7 @@ import { usd } from "./money.js";
 import { verifyReceiptChain, type GarditReceipt } from "./receipts.js";
 
 function printUsage(): void {
-  console.log(`gardit CLI v0.2.0
+  console.log(`gardit CLI v0.2.1
 
 Usage:
   gardit sim                                        Run deterministic policy & receipt simulation

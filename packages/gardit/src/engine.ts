@@ -265,6 +265,7 @@ export function createGardit(config: GarditConfig): GarditEngine {
       idempotencyKey: params.intent.idempotencyKey,
       intentHash: params.intentHash,
       recipient: params.intent.recipient,
+      requested: params.intent.amount.microAmount > 0n ? params.intent.amount : undefined,
       reserved: params.reserved,
       settled: params.settled,
       dimensions: params.intent.dimensions,

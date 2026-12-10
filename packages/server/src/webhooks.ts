@@ -272,7 +272,7 @@ export class WebhookDispatcher {
         signal: AbortSignal.timeout(this.timeoutMs),
         headers: {
           "content-type": "application/json",
-          "user-agent": "gardit-server/0.2.0",
+          "user-agent": "gardit-server/0.2.1",
           "x-gardit-event": item.event,
           "x-gardit-delivery": item.deliveryId,
           "x-gardit-timestamp": String(item.timestampSec),

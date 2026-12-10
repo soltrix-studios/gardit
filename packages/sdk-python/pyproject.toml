@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gardit"
-version = "0.2.0"
+version = "0.2.1"
 description = "Thin zero-bloat Python HTTP SDK for the self-hosted Gardit Transaction & Spend Control Plane."
 readme = "README.md"
 license = { text = "Apache-2.0" }

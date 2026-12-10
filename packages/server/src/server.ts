@@ -268,7 +268,7 @@ export function createGarditServer(options: GarditServerOptions): GarditServerIn
     try {
       // Public liveness & readiness routes
       if (method === "GET" && path === "/healthz") {
-        sendJson(res, 200, { ok: true, service: "gardit-server", version: "0.2.0" });
+        sendJson(res, 200, { ok: true, service: "gardit-server", version: "0.2.1" });
         return;
       }
 

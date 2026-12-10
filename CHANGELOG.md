@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-10
+
+### Added
+- **Control Plane Web Dashboard Redesign (`@gardit/server`):** Zero-CDN clearinghouse and circuit-breaker UI (`packages/server/src/ui.ts`) featuring Carbon (Dark, default) and Paper (Light) themes, a 4-cell live telemetry KPI strip, toggleable 5s auto-polling (`LIVE 5s`), a Global Master Circuit Breaker banner, Approval Queue status filters, Live Ledger filters and text search, click-to-copy IDs/hashes, and XSS-safe HTML escaping with delegated `data-action` handlers.
+- **Receipt Attempted Amounts (`gardit`):** Added optional `requestedMicro` on `GarditReceipt` entries emitted for `APPROVAL_REQUIRED`, `DENIED_*`, `RELEASED`, and `AMBIGUOUS` decisions while keeping `reservedMicro` and `settledMicro` at `"0"` inside the verified SHA-256 hash chain.
+
+### Changed
+- **Dashboard Operator Ergonomics:**
+  - Formatted microdollar values dynamically to 2 decimal places for standard fiat amounts (`$25.00 USD`, `200.00` cap) while preserving up to 6 decimals when sub-cent micropayments (`$0.0005 USD`) are present.
+  - Surfaced attempted amounts (`$120.00 USD REQ`, `$250.00 USD REQ`) on `APPROVAL_REQUIRED` and `DENIED_*` ledger rows.
+  - Added compact relative/ISO `TIME` columns to both the Approval Queue and Live Ledger & Audit tables.
+  - Compacted `Actor / Recipient` into `actor -> recipient` lines omitting redundant `global:global` tags, tucking secondary dimensions behind clickable `+N` badges and hover tooltips.
+  - Right-aligned `AMOUNT` columns with `tabular-nums` and contained all wide tables inside horizontally scrollable wrappers (`.table-wrap`).
+- **Release CI Resilience:** Hardened `smoke-examples` in `.github/workflows/publish.yml` with `--prefer-online` and extended npm CDN propagation retries.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

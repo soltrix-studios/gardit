@@ -115,14 +115,14 @@ jobs:
         run: |
           set -euo pipefail
           cd examples/stripe-refund-agent-ts
-          for attempt in 1 2 3; do
-            if npm install --no-audit --no-fund; then
+          for attempt in 1 2 3 4 5; do
+            if npm install --prefer-online --no-audit --no-fund; then
               break
             fi
-            if [ "$attempt" -eq 3 ]; then
+            if [ "$attempt" -eq 5 ]; then
               exit 1
             fi
-            sleep 15
+            sleep 20
           done
           npm run typecheck
           docker compose pull

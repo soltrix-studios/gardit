@@ -10,6 +10,7 @@ import {
   KillSwitchActiveError,
   MemoryStore,
   usd,
+  verifyReceiptChain,
 } from "../src/index.js";
 
 describe("descriptive errors, atomic kill switches, and single-use approvals", () => {
@@ -173,5 +174,46 @@ describe("descriptive errors, atomic kill switches, and single-use approvals", (
         dimensions: { agent: "bot-a" },
       }),
     ).rejects.toThrow(ApprovalExpiredError);
+  });
+
+  it("records requestedMicro on APPROVAL_REQUIRED and DENIED_* receipts without breaking chain verification", async () => {
+    const fw = createGardit({
+      limits: { perAction: usd("200.00") },
+      approval: { above: usd("50.00") },
+    });
+
+    await expect(
+      fw.authorize({
+        action: "stripe:refund",
+        rail: "stripe",
+        amount: usd("120.00"),
+        recipient: "cus_bob",
+        dimensions: { agent: "refund-agent" },
+      }),
+    ).rejects.toThrow(ApprovalRequiredError);
+
+    await expect(
+      fw.authorize({
+        action: "stripe:refund",
+        rail: "stripe",
+        amount: usd("250.00"),
+        recipient: "cus_bob",
+        dimensions: { agent: "refund-agent" },
+      }),
+    ).rejects.toThrow(/200\.000000 USD/);
+
+    const receipts = fw.getReceipts();
+    expect(receipts).toHaveLength(2);
+    expect(receipts[0]?.decision).toBe("APPROVAL_REQUIRED");
+    expect(receipts[0]?.requestedMicro).toBe("120000000");
+    expect(receipts[0]?.reservedMicro).toBe("0");
+    expect(receipts[0]?.settledMicro).toBe("0");
+
+    expect(receipts[1]?.decision).toBe("DENIED_FACT_BINDING");
+    expect(receipts[1]?.requestedMicro).toBe("250000000");
+    expect(receipts[1]?.reservedMicro).toBe("0");
+    expect(receipts[1]?.settledMicro).toBe("0");
+
+    expect(verifyReceiptChain(receipts).ok).toBe(true);
   });
 });

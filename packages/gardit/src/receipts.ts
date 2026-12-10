@@ -29,6 +29,7 @@ export interface GarditReceipt {
   readonly intentHash: string;
   readonly recipient?: string;
   readonly currency: string;
+  readonly requestedMicro?: string;
   readonly reservedMicro: string;
   readonly settledMicro: string;
   readonly formatted: string;
@@ -125,6 +126,7 @@ export interface BuildReceiptInput {
   idempotencyKey?: string;
   intentHash: string;
   recipient?: string;
+  requested?: MicroMoney;
   reserved: MicroMoney;
   settled: MicroMoney;
   dimensions: Record<string, string>;
@@ -158,6 +160,9 @@ export function buildSignedReceipt(input: BuildReceiptInput): GarditReceipt {
     intentHash: input.intentHash,
     ...(input.recipient ? { recipient: input.recipient } : {}),
     currency: input.reserved.currency,
+    ...(input.requested && input.requested.microAmount > 0n
+      ? { requestedMicro: input.requested.microAmount.toString(10) }
+      : {}),
     reservedMicro: input.reserved.microAmount.toString(10),
     settledMicro: input.settled.microAmount.toString(10),
     formatted: formatMicroMoney(input.settled.microAmount > 0n ? input.settled : input.reserved),
